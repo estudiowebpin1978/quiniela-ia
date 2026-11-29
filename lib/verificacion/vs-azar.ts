@@ -11,7 +11,12 @@
  *     → baseline `pCoincidenciaMod(cfg, k, 100)` por fila (k = picks reales).
  *   - "cabeza" (regla WON estricta): la cabeza (1er número mod 100, puesto 1)
  *     está entre tus picks → baseline `pCabezaMod = k/100`.
- *   - "hits": cantidad de picks sorteados → E = D·k/M = 0.2·k por fila.
+ *   - "hits": cantidad de tus picks distintos que aparecen →
+ *     E = k·P(una clase aparece) = k·(1 − pNinguno(N, c, D)) con c = N/M
+ *     (k=10 → 1.8225; coincide con la corrida random del harness
+ *     `scripts/oos-eval.ts` y con E[hits@10]=1.83 de calibration.ts).
+ *     NO se usa D·k/M (=2.0): eso contaría matches multiconjunto y el
+ *     criterio `matchearAciertos` cuenta picks distintos.
  *
  * Significatividad: z binomial sobre "≥1 acierto" (las n predicciones son
  * trials independientes con p_i propios → Var = Σ p_i(1−p_i)). |z| ≥ 1.96 = 95%.
@@ -25,6 +30,7 @@
 
 import {
   QUINIELA,
+  pNinguno,
   pCoincidenciaMod,
   pCabezaMod,
   type JuegoConfig,
@@ -82,6 +88,11 @@ export function validarVsAzar(
   let sumEspHits = 0
   let sumPCab = 0
 
+  // Tamaño de cada clase mod-M (p.ej. 2C → 100 números de 10000).
+  const porClase = cfg.poolSize / cfg.clasesMod
+  // P(una clase concreta aparece al menos una vez entre los D sorteados).
+  const pClaseAparece = 1 - pNinguno(cfg.poolSize, porClase, cfg.porSorteo)
+
   for (const f of filas) {
     // k no puede exceder las clases mod-M (pCoincidenciaMod lanzaría).
     const k = Math.min(Math.floor(f.k), cfg.clasesMod)
@@ -93,9 +104,9 @@ export function validarVsAzar(
     const p1 = pCoincidenciaMod(cfg, k, cfg.clasesMod)
     sumP1 += p1
     varP1 += p1 * (1 - p1)
-    // E[hits]: cada uno de los D=20 números cae en alguna de tus k clases
-    // con probabilidad k/M (clases uniformes) → D·k/M.
-    sumEspHits += (cfg.porSorteo * k) / cfg.clasesMod
+    // E[hits] con criterio de conjunto (picks distintos que coinciden):
+    // cada uno de tus k clases aporta 1 si aparece → k · P(clase aparece).
+    sumEspHits += k * pClaseAparece
     sumPCab += pCabezaMod(cfg, k, cfg.clasesMod)
   }
 

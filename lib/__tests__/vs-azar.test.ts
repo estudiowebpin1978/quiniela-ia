@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest"
 import { validarVsAzar, type MuestraPrediccion } from "@/lib/verificacion/vs-azar"
-import { pCoincidenciaMod, QUINIELA } from "@/lib/estrategia/probabilidades"
+import { pCoincidenciaMod, pNinguno, QUINIELA } from "@/lib/estrategia/probabilidades"
 
 /** n filas idénticas. */
 const repetir = (f: MuestraPrediccion, n: number): MuestraPrediccion[] =>
@@ -16,11 +16,17 @@ describe("validarVsAzar — sin datos", () => {
 })
 
 describe("validarVsAzar — baseline exacta del azar", () => {
-  it("k=10: cabeza 10%, hits esperados 2.0 y ≥1 acierto ≈ 87–92%", () => {
+  it("k=10: cabeza 10%, hits 1.8 (no 2.0) y ≥1 acierto ≈ 87–92%", () => {
     const r = validarVsAzar(repetir({ k: 10, hits2: 2, cabeza: false }, 1000))!
     expect(r.n).toBe(1000)
     expect(r.azar.pctCabeza).toBe(10)
-    expect(r.azar.hitsPromedio).toBe(2)
+    // E[hits] = k·P(clase aparece) = 10·(1 − pNinguno(10000,100,20)) = 1.8225 → 1.8
+    // (el criterio matchearAciertos cuenta picks distintos, no matches multiconjunto)
+    expect(r.azar.hitsPromedio).toBe(1.8)
+    expect(r.azar.hitsPromedio).toBeCloseTo(
+      10 * (1 - pNinguno(QUINIELA.poolSize, 100, QUINIELA.porSorteo)),
+      1,
+    )
     expect(r.azar.pctAlMenos1).toBeGreaterThan(85)
     expect(r.azar.pctAlMenos1).toBeLessThan(93)
     expect(r.azar.pctAlMenos1).toBeCloseTo(
@@ -29,10 +35,10 @@ describe("validarVsAzar — baseline exacta del azar", () => {
     )
   })
 
-  it("k=5: azar baja proporcionalmente (cabeza 5%, hits 1.0)", () => {
+  it("k=5: azar baja proporcionalmente (cabeza 5%, hits 0.9)", () => {
     const r = validarVsAzar(repetir({ k: 5, hits2: 1, cabeza: false }, 100))!
     expect(r.azar.pctCabeza).toBe(5)
-    expect(r.azar.hitsPromedio).toBe(1)
+    expect(r.azar.hitsPromedio).toBe(0.9) // 5 · 0.18225 = 0.9113 → 0.9
   })
 
   it("k variable: el azar se promedia por fila (no se asume k fijo)", () => {
@@ -41,7 +47,7 @@ describe("validarVsAzar — baseline exacta del azar", () => {
       { k: 5, hits2: 0, cabeza: false },
     ])!
     expect(r.azar.pctCabeza).toBe(7.5) // (10 + 5) / 2
-    expect(r.azar.hitsPromedio).toBe(1.5) // (2.0 + 1.0) / 2
+    expect(r.azar.hitsPromedio).toBe(1.4) // (1.8225 + 0.9113) / 2 = 1.3669
   })
 
   it("k mayor a las 100 clases se acota (no lanza)", () => {
@@ -89,6 +95,7 @@ describe("validarVsAzar — veredicto honesto", () => {
 
   it("lift exacto = observado / esperado", () => {
     const r = validarVsAzar(repetir({ k: 10, hits2: 4, cabeza: false }, 50))!
-    expect(r.lift).toBeCloseTo(2, 3) // 4 hits vs 2 esperados
+    const esperado = 10 * (1 - pNinguno(QUINIELA.poolSize, 100, QUINIELA.porSorteo)) // 1.8225
+    expect(r.lift).toBeCloseTo(Math.round((4 / esperado) * 1000) / 1000, 3)
   })
 })
