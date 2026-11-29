@@ -185,7 +185,10 @@ el azar / walk-forward), sin inventar porcentajes ni tocar fórmulas del motor.
 
 - `lib/verificacion/vs-azar.ts` (pura, sin I/O): compara la muestra verificada contra la
   baseline **exacta** de `lib/estrategia/probabilidades.ts` (hipergeométrica N=10000, D=20,
-  100 clases mod-100): "≥1 acierto 2C", "cabeza ∈ picks" (regla WON) y hits/predicción.
+  100 clases mod-100): "≥1 acierto 2C" = `pCoincidenciaMod(k)`, "cabeza ∈ picks" (regla WON)
+  = `pCabezaMod(k)` y hits = `k·(1 − pNinguno(N, c, D))` (k=10 → 1.8225; coincide con el
+  baseline `random` del harness y con E[hits@10]=1.83 de `calibration.ts` — NO se usa
+  D·k/M=2.0, que contaría matches multiconjunto y el criterio cuenta picks distintos).
   Significatividad con z binomial (|z| ≥ 1.96). Sin filas evaluables → `null` (nunca % inventados).
 - `app/api/rendimiento/route.ts`: campo `validacion` en la respuesta (muestra = últimas
   500 predicciones verificadas de 30 días, `numeros_2` + `aciertos_2.puesto`).
@@ -199,12 +202,27 @@ el azar / walk-forward), sin inventar porcentajes ni tocar fórmulas del motor.
 - `npm run typecheck`: 0 errores · `npm run lint`: 0 errores / 5 warnings (preexistentes).
 - `npm test`: **242 passed (22 archivos)** — antes: 232 (21 archivos).
 - `npm run build`: OK.
-- Deploys: `3ba26402` → `1cba206c` (4 cron triggers intactos).
+- Deploys: `3ba26402` → `1cba206c` → `6cefc28c` (4 cron triggers intactos).
 - Smoke en producción: `/api/stats` → 200 (quedó restaurado a su versión estable tras un
   intento fallido de ampliación que devolvía 500), `/api/rendimiento` → 200, `/rendimiento` → 200,
   `/predictions` → 200. E2E auth → OK.
 - Valores REALES medidos en `/api/rendimiento` (últimos 30 días, n=70):
-  ≥1 acierto **91.4%** vs azar exacto **87.9%** → lift **1.014**, z **0.912** →
-  *"Sin ventaja significativa sobre el azar"*; cabeza (regla WON) **5.7%** vs azar **10%**.
-  Coherente con el veredicto OOS de `lib/probability/calibration.ts` (|z| ≤ 1.8).
+  ≥1 acierto **91.4%** vs azar exacto **87.9%**; hits/promedio **2.0** vs azar **1.8** →
+  lift **1.113**, z **0.912** → *"Sin ventaja significativa sobre el azar"*;
+  cabeza (regla WON) **5.7%** vs azar **10%**. Coherente con el veredicto OOS de
+  `lib/probability/calibration.ts` (|z| ≤ 1.8).
+- Comparación de modelos walk-forward rehecha en este pase con datos frescos
+  (`npx tsx scripts/oos-eval.ts --quick --warmup=60`, 5 turnos × 9 modelos: random, freq30,
+  decay15, bayes, v7, v7_noheat, v7_oldfreq, v7_ens, combo): **ninguno supera al azar de
+  forma significativa (|z| < 1.96 en los 5 turnos; máximo observado 1.6 = freq30/Nocturna)**.
+  Mejor lift: 1.259 (freq30 en Nocturna, n=15 — muestra chica). Los modelos existentes cubren
+  lo pedido (walk-forward, ML/ensemble, ciclos como factor del motor, comparación vs baseline);
+  no se agregaron modelos nuevos porque cambiar pesos/fórmulas exige una corrida comparativa
+  que hoy no supera al azar.
+- **Dos baselines de azar coexisten en el repo (ambas documentadas, no se tocan):**
+  `1 − C(80,10)/C(100,10) = 0.9049` (modelo de 20 terminaciones distintas entre 100; usado por
+  el harness y `APPLY_MANUALLY_omega_rule_honest_baseline.sql`) y
+  `pCoincidenciaMod(QUINIELA,10,100) = 0.8787` (pool real: 20 números de 10000 con posibles
+  colisiones de terminación; usada por `vs-azar`). `vs-azar` usa la segunda, ligeramente más
+  exigente; el veredicto no cambia con ninguna de las dos.
 - Encoding: la respuesta sirve UTF-8 correcto (`×` = `C3 97`).
