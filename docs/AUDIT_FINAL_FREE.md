@@ -167,3 +167,44 @@ GitHub Free: CI (lint/typecheck/test/build) en la repo; sin minutos facturables 
 - [ ] Migraciones históricas mixtas en `supabase/migrations` (8 archivos con menciones puntuales:
       ramas esPoceada ya aplicadas en su momento): se conservan como historial aplicado
       (editarlas no cambia nada en BD; la migración nueva `20261128120000` deja el esquema vivo limpio).
+
+## 8. Incremento post-auditoría (2026-11-28): validación "Modelo vs Azar"
+
+Objetivo pedido: transparencia real sobre la calidad de las predicciones (comparación con
+el azar / walk-forward), sin inventar porcentajes ni tocar fórmulas del motor.
+
+### 8.1 Bug corregido (afectaba a la UI)
+
+- `lib/api/predictions.ts` → `resultado_original` ahora acepta `number[] | string[]`
+  (JSONB de Supabase devuelve números; el schema exigía strings → `ZodError` →
+  `validateMisPrediccionesResponse` fallaba → la UI caía a "Aún no guardaste análisis").
+- Verificado contra producción: `node --env-file=.env.local scripts/e2e-auth-test.mjs`
+  → **"TODO FUNCIONA ✅"** (registro → login → premium → guardar → historial → limpieza).
+
+### 8.2 Nueva validación observado vs azar
+
+- `lib/verificacion/vs-azar.ts` (pura, sin I/O): compara la muestra verificada contra la
+  baseline **exacta** de `lib/estrategia/probabilidades.ts` (hipergeométrica N=10000, D=20,
+  100 clases mod-100): "≥1 acierto 2C", "cabeza ∈ picks" (regla WON) y hits/predicción.
+  Significatividad con z binomial (|z| ≥ 1.96). Sin filas evaluables → `null` (nunca % inventados).
+- `app/api/rendimiento/route.ts`: campo `validacion` en la respuesta (muestra = últimas
+  500 predicciones verificadas de 30 días, `numeros_2` + `aciertos_2.puesto`).
+- `app/rendimiento/page.tsx`: tarjeta "Modelo vs Azar" (barras observado vs línea de azar,
+  lift, z y veredicto honesto) + nota de la corrida walk-forward de referencia.
+- Tests nuevos: `lib/__tests__/vs-azar.test.ts` (10 casos: baseline exacta, k variable,
+  acotado de k, y los tres veredictos honestos).
+
+### 8.3 Verificación (2026-11-28, después del incremento)
+
+- `npm run typecheck`: 0 errores · `npm run lint`: 0 errores / 5 warnings (preexistentes).
+- `npm test`: **242 passed (22 archivos)** — antes: 232 (21 archivos).
+- `npm run build`: OK.
+- Deploys: `3ba26402` → `1cba206c` (4 cron triggers intactos).
+- Smoke en producción: `/api/stats` → 200 (quedó restaurado a su versión estable tras un
+  intento fallido de ampliación que devolvía 500), `/api/rendimiento` → 200, `/rendimiento` → 200,
+  `/predictions` → 200. E2E auth → OK.
+- Valores REALES medidos en `/api/rendimiento` (últimos 30 días, n=70):
+  ≥1 acierto **91.4%** vs azar exacto **87.9%** → lift **1.014**, z **0.912** →
+  *"Sin ventaja significativa sobre el azar"*; cabeza (regla WON) **5.7%** vs azar **10%**.
+  Coherente con el veredicto OOS de `lib/probability/calibration.ts` (|z| ≤ 1.8).
+- Encoding: la respuesta sirve UTF-8 correcto (`×` = `C3 97`).

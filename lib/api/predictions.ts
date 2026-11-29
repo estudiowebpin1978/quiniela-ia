@@ -234,7 +234,9 @@ export const MisPrediccionSchema = z.object({
   acerto: z.boolean().optional(),
   status: z.enum(["WON", "NEAR_MISS", "LOST"]).nullable().optional(),
   created_at: z.string().optional(),
-  resultado_original: z.array(z.string()).nullable().optional(),
+  // JSONB de Supabase devuelve números; filas legadas pueden traer strings.
+  // Se aceptan ambos para que el parseo no rompa la UI (bug 2026-11-28).
+  resultado_original: z.array(z.union([z.number(), z.string()])).nullable().optional(),
 });
 
 export type MisPrediccion = z.infer<typeof MisPrediccionSchema>;

@@ -39,6 +39,16 @@ interface RendimientoData {
     numero: string
     puesto: number
   }[]
+  validacion: {
+    n: number
+    observado: { pctAlMenos1: number; pctCabeza: number; hitsPromedio: number }
+    azar: { pctAlMenos1: number; pctCabeza: number; hitsPromedio: number }
+    lift: number
+    z: number
+    superaAzar: boolean
+    significativo: boolean
+    texto: string
+  } | null
 }
 
 const RendimientoDataSchema = z.object({
@@ -72,6 +82,16 @@ const RendimientoDataSchema = z.object({
     numero: z.string(),
     puesto: z.number(),
   })),
+  validacion: z.object({
+    n: z.number(),
+    observado: z.object({ pctAlMenos1: z.number(), pctCabeza: z.number(), hitsPromedio: z.number() }),
+    azar: z.object({ pctAlMenos1: z.number(), pctCabeza: z.number(), hitsPromedio: z.number() }),
+    lift: z.number(),
+    z: z.number(),
+    superaAzar: z.boolean(),
+    significativo: z.boolean(),
+    texto: z.string(),
+  }).nullable(),
 })
 
 const RendimientoResponseSchema = z.union([
@@ -214,7 +234,7 @@ export default function RendimientoPage() {
     )
   }
 
-  const { summary, dailyAccuracy, factorPerformance, recentHits } = data
+  const { summary, dailyAccuracy, factorPerformance, recentHits, validacion } = data
   const maxDailyHits = Math.max(...dailyAccuracy.map(d => d.total_hits), 1)
 
   return (
@@ -274,6 +294,79 @@ export default function RendimientoPage() {
               </div>
             ))}
           </div>
+        </div>
+
+        {/* Modelo vs Azar — baseline exacta */}
+        <div className="bg-slate-900 rounded-xl p-6 border border-slate-800 mb-8">
+          <div className="flex items-center justify-between mb-1">
+            <h2 className="text-lg font-bold">Modelo vs Azar</h2>
+            <span className="text-xs bg-slate-800 text-gray-400 px-2 py-0.5 rounded-full font-mono">
+              n = {validacion?.n ?? 0} · 30 días
+            </span>
+          </div>
+          <p className="text-xs text-gray-500 mb-4">
+            Lo observado contra la probabilidad de azar <strong className="text-gray-400">exacta</strong> (hipergeométrica del pool
+            oficial: 20 números sorteados de 10.000). La barra de azar es la línea gris.
+          </p>
+
+          {!validacion ? (
+            <p className="text-gray-500 text-sm">
+              Aún no hay predicciones verificadas en la ventana como para comparar.
+            </p>
+          ) : (
+            <>
+              <div className="space-y-3">
+                {[
+                  { label: "Con ≥1 acierto 2C", obs: validacion.observado.pctAlMenos1, az: validacion.azar.pctAlMenos1, suf: "%" },
+                  { label: "Cabeza en picks (WON)", obs: validacion.observado.pctCabeza, az: validacion.azar.pctCabeza, suf: "%" },
+                  { label: "Aciertos / predicción", obs: validacion.observado.hitsPromedio, az: validacion.azar.hitsPromedio, suf: "" },
+                ].map((row) => {
+                  const max = Math.max(row.obs, row.az, 1)
+                  const azLeft = Math.min(99, (row.az / max) * 100)
+                  return (
+                    <div key={row.label} className="flex items-center gap-3">
+                      <span className="text-sm text-gray-400 w-44 shrink-0">{row.label}</span>
+                      <div className="flex-1 bg-slate-800 rounded-full h-4 relative min-w-[80px]">
+                        <div
+                          className="h-full bg-gradient-to-r from-purple-500 to-pink-500 rounded-full transition-all"
+                          style={{ width: `${Math.min(100, (row.obs / max) * 100)}%` }}
+                        />
+                        <div
+                          className="absolute top-0 h-4 w-0.5 bg-gray-400"
+                          style={{ left: `${azLeft}%` }}
+                          title={`Azar: ${row.az}${row.suf}`}
+                        />
+                      </div>
+                      <span className="text-sm font-mono text-white w-14 text-right">{row.obs}{row.suf}</span>
+                      <span className="text-xs font-mono text-gray-500 w-20 text-right">azar {row.az}{row.suf}</span>
+                    </div>
+                  )
+                })}
+              </div>
+
+              <div className="mt-4 p-3 bg-slate-800/60 rounded-lg border border-slate-700">
+                <p className={`text-sm font-semibold ${
+                  validacion.significativo && validacion.superaAzar
+                    ? "text-green-400"
+                    : validacion.significativo && !validacion.superaAzar
+                      ? "text-red-400"
+                      : "text-amber-400"
+                }`}>
+                  {validacion.texto}
+                </p>
+                <p className="text-xs text-gray-500 mt-1">
+                  lift = aciertos observados ÷ esperados por azar (1.00 = igual al azar) · z = significatividad del
+                  "≥1 acierto" (|z| ≥ 1.96 = 95%). Muestra: {validacion.n} predicciones verificadas de los últimos 30 días.
+                </p>
+              </div>
+
+              <p className="text-[11px] text-gray-600 mt-3">
+                Referencia walk-forward (<span className="font-mono">scripts/oos-eval.ts</span>, corrida 2026-09-25,
+                n=1314 OOS): ningún modelo supera al azar de forma significativa (|z| ≤ 1.8). Los sorteos son eventos
+                aleatorios e independientes; jugá responsablemente.
+              </p>
+            </>
+          )}
         </div>
 
         {/* Daily Chart */}

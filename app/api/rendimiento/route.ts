@@ -8,6 +8,8 @@
 import { NextResponse } from "next/server"
 import { getSupabaseAdmin } from "@/lib/supabase-client"
 import logger from "@/lib/logger"
+import { validarVsAzar, type MuestraPrediccion, type ValidacionVsAzar } from "@/lib/verificacion/vs-azar"
+import { toStrArray } from "@/lib/verificacion/criterio"
 
 export const maxDuration = 30
 
@@ -53,6 +55,11 @@ interface RendimientoResponse {
     numero: string
     puesto: number
   }[]
+  /**
+   * Comparación observado vs azar (baseline hipergeométrica EXACTA).
+   * `null` si la muestra no tiene filas evaluables — nunca se inventan %.
+   */
+  validacion: ValidacionVsAzar | null
 }
 
 export async function GET() {
@@ -71,13 +78,23 @@ export async function GET() {
 
     const { data: history } = await supabase
       .from("prediction_history")
-      .select("date, turno, total_aciertos, aciertos_2, aciertos_3, aciertos_4")
+      .select("date, turno, total_aciertos, aciertos_2, aciertos_3, aciertos_4, numeros_2")
       .eq("verified", true)
       .gte("date", cutoffStr)
       .order("date", { ascending: false })
       .limit(500)
 
     const rows = Array.isArray(history) ? history : []
+
+    // 1b. Muestra para la validación observado vs azar (criterios de criterio.ts)
+    const muestra: MuestraPrediccion[] = rows.map((row) => {
+      const nums2 = toStrArray((row as Record<string, unknown>).numeros_2)
+      const hits2 = Array.isArray(row.aciertos_2) ? row.aciertos_2.length : 0
+      const cabeza = Array.isArray(row.aciertos_2)
+        ? row.aciertos_2.some((a) => Number(a?.puesto) === 1)
+        : false
+      return { k: nums2.length, hits2, cabeza }
+    })
 
     // 2. Aggregate stats
     let totalHits2 = 0, totalHits3 = 0, totalHits4 = 0
@@ -272,6 +289,7 @@ export async function GET() {
       dailyAccuracy,
       factorPerformance,
       recentHits,
+      validacion: validarVsAzar(muestra),
     }
 
     return NextResponse.json(response, {
