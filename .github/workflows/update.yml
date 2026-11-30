@@ -23,7 +23,10 @@ on:
     - cron: "40 17 * * 1-6"   # 14:40 ART — antes del sorteo de las 15:00
     - cron: "40 18 * * 1-6"   # 15:40 ART — tras el sorteo de las 15:00
     - cron: "40 23 * * 1-6"   # 20:40 ART — antes del sorteo de las 21:00
-    - cron: "40 0 * * 2-7"    # 21:40 ART — tras el sorteo de las 21:00
+    # 21:40 ART lun..sáb = 00:40 UTC mar..dom. OJO: el parser de GitHub
+    # sólo acepta día de la semana 0-6 (0 = domingo), NO admite el 7:
+    # por eso es "0,2-6" (domingo..sábado UTC) y no "2-7".
+    - cron: "40 0 * * 0,2-6"  # 21:40 ART — tras el sorteo de las 21:00
   workflow_dispatch:
     inputs:
       comando:
