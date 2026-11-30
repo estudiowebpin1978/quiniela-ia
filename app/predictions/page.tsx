@@ -945,6 +945,7 @@ function mostrarNotifResultado(turno: string, numeros: string[], aciertos: strin
         .pp{background:linear-gradient(135deg,#a855f7,#7c3aed);color:#fff;font-size:9px;font-weight:800;padding:4px 10px;border-radius:20px;box-shadow:0 2px 8px rgba(168,85,247,.4)}
         .ne{font-size:12px;color:var(--dim);max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
         .nav-admin{padding:6px 12px;border-radius:10px;border:1px solid rgba(236,72,153,.4);background:rgba(236,72,153,.1);color:#f472b6;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;text-decoration:none}
+        .nav-poceada{padding:6px 12px;border-radius:10px;border:1px solid rgba(0,229,255,.35);background:rgba(0,229,255,.08);color:#67e8f9;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;text-decoration:none;white-space:nowrap}
         .nav-out{padding:6px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.08);background:transparent;color:var(--dim);font-size:12px;cursor:pointer;font-family:inherit}
         .wr{max-width:520px;margin:0 auto;padding:16px 16px 80px}
         .hero{text-align:center;padding:12px 0 20px}
@@ -1142,6 +1143,7 @@ function mostrarNotifResultado(turno: string, numeros: string[], aciertos: strin
             {(pr || userRole === "admin") && <span className="pp">{userRole === "admin" ? "👑 ADMIN" : "⭐ PREMIUM"}</span>}
             {!guestMode && <GamificationBadge compact />}
             {em && <span className="ne">{em.split("@")[0]}</span>}
+            <a href="/poceada" className="nav-poceada" title="Poceada Federal (Santa Fe)">🎯 Poceada</a>
             {userRole === "admin" && <a href="/admin" className="nav-admin">⚙️ Admin</a>}
             <RealtimeBadge />
             <NotificationBell />
