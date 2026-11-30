@@ -38,7 +38,15 @@ def _mostrar(informe: dict) -> None:
 # ─── Predicciones ───────────────────────────────────────────────────────────
 
 def cmd_predict(args: argparse.Namespace) -> dict:
-    """Genera el Top-5 para el próximo concurso (si aún no está generado)."""
+    """Genera el Top-5 para el próximo concurso (actualiza datos automáticamente)."""
+
+    # --- NUEVO: actualizar datos automáticamente antes de predecir ---
+    # Esto asegura que las estadísticas y los sorteos estén al día.
+    # Se usa cuantos=4 para cubrir los 2 sorteos de hoy + un par de días de cola.
+    ingesta.sincronizar(cuantos=4)
+    ingesta.recalcular_estadisticas()
+    # --------------------------------------------------------------
+
     c = cliente()
     filas = (
         c.table("sorteos")
@@ -124,6 +132,17 @@ def cmd_stats(_args: argparse.Namespace) -> dict:
     return ingesta.recalcular_estadisticas()
 
 
+def cmd_actualizar(_args: argparse.Namespace) -> dict:
+    """Actualiza los datos: sincroniza sorteos y recalcula estadísticas.
+
+    Sin generar predicciones. Útil para dejar los historiales siempre frescos.
+    """
+    informe = {"scrape": ingesta.sincronizar(cuantos=4)}
+    informe["stats"] = ingesta.recalcular_estadisticas()
+    _mostrar(informe)
+    return informe
+
+
 def cmd_eval(_args: argparse.Namespace) -> dict:
     return ingesta.evaluar_predicciones()
 
@@ -156,6 +175,9 @@ def construir_parser() -> argparse.ArgumentParser:
 
     st = sub.add_parser("stats", help="recalcula estadísticas por número")
     st.set_defaults(func=cmd_stats)
+
+    au = sub.add_parser("actualizar", help="actualiza datos: sincroniza sorteos y estadísticas")
+    au.set_defaults(func=cmd_actualizar)
 
     ev = sub.add_parser("eval", help="evalúa predicciones pendientes")
     ev.set_defaults(func=cmd_eval)
