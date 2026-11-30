@@ -14,6 +14,10 @@ __pycache__/
 *.py
 fix_*.py
 *.sh
+
+# Proyecto Python de Poceada Federal: exento de la regla *.py de arriba
+# (los .pyc/__pycache__ SIGUEN ignorados por las reglas previas).
+!poceada-federal/**/*.py
 quiniela-ia-completo/
 .copilot-azure/
 

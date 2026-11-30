@@ -1,0 +1,84 @@
+name: Poceada Federal (ingesta + predicción)
+
+# Horario de la Poceada Federal de Santa Fe: 2 SORTEOS POR DÍA de lunes a
+# sábado, ~15:00 y ~21:00 (la hora exacta la fija el PDF oficial y a veces
+# no es en el minuto exacto: se observó 21:16).
+#
+# GitHub Actions agende en UTC y Argentina es UTC-3, así que las 4 corridas
+# quedan:
+#
+#   UTC            ART          qué hace
+#   17:40 lun-sáb  14:40  pre  sorteo de las 15:00 → asegura predicciones
+#   18:40 lun-sáb  15:40  post sorteo de las 15:00 → ingiere + predice el 21:00
+#   23:40 lun-sáb  20:40  pre  sorteo de las 21:00 → asegura predicciones
+#   00:40 mar-dom  21:40  post sorteo de las 21:00 → ingiere + predice el 15:00
+#
+# Nota: `40 0 * * 2-7` (mar..dom UTC) equivale a lun..sáb 21:40 ART, porque
+# 21:40 de un lunes UTC-3 ya es 00:40 del martes en UTC.
+#
+# GitHub desactiva los schedules tras 60 días sin actividad en el repo.
+
+on:
+  schedule:
+    - cron: "40 17 * * 1-6"   # 14:40 ART — antes del sorteo de las 15:00
+    - cron: "40 18 * * 1-6"   # 15:40 ART — tras el sorteo de las 15:00
+    - cron: "40 23 * * 1-6"   # 20:40 ART — antes del sorteo de las 21:00
+    - cron: "40 0 * * 2-7"    # 21:40 ART — tras el sorteo de las 21:00
+  workflow_dispatch:
+    inputs:
+      comando:
+        description: "Comando del CLI"
+        required: true
+        default: "run"
+        type: choice
+        options:
+          - run
+          - scrape
+          - backfill
+          - stats
+          - eval
+          - predict
+          - backtest
+
+# Si se dispara un run mientras otro sigue, se descarta el nuevo (evita
+# carreras de escritura sobre las mismas filas).
+concurrency:
+  group: poceada-federal
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Salen de Settings → Secrets and variables → Actions.
+      # NUNCA se imprimen en los logs del workflow.
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: poceada-federal/requirements.txt
+
+      - name: Instalar dependencias
+        run: pip install -r poceada-federal/requirements.txt
+
+      - name: Verificar secretos presentes
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_KEY" ]; then
+            echo "::error::Faltan los secrets SUPABASE_URL / SUPABASE_SERVICE_KEY"
+            exit 1
+          fi
+
+      - name: Correr el pipeline
+        working-directory: poceada-federal
+        run: python main.py ${{ github.event.inputs.comando || 'run' }}

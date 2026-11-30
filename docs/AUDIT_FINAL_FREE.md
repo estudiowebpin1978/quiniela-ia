@@ -226,3 +226,81 @@ el azar / walk-forward), sin inventar porcentajes ni tocar fórmulas del motor.
   colisiones de terminación; usada por `vs-azar`). `vs-azar` usa la segunda, ligeramente más
   exigente; el veredicto no cambia con ninguna de las dos.
 - Encoding: la respuesta sirve UTF-8 correcto (`×` = `C3 97`).
+
+---
+
+## 9. Poceada Federal — sistema independiente (2026-11-29)
+
+Se agregó un pipeline **independiente** en `poceada-federal/` (Python) para
+la Poceada Federal de Santa Fe (2 sorteos/día, lun–sáb, 20 números de 100,
+apuesta de 8). No toca la app Next.js: `app/`, `lib/` y `components/` no
+referencian sus tablas (verificado con grep), y sus 3 tablas nuevas
+(`sorteos`, `estadisticas_numeros`, `predicciones_generadas`) tienen RLS
+habilitado **sin policies** → sólo el `service_role` del pipeline las ve.
+
+### 9.1 Qué se hizo
+
+- **Fuentes oficiales verificadas en vivo**: el extracto PrimeFaces de
+  `apps.loteriasantafe.gov.ar:8443` + el PDF de `jasper2...` (concurso,
+  fecha, hora y 20 números). El `?display=0` **no es determinista** y el
+  endpoint viejo de IAFAS está **404**, así que el scraper navega a cada
+  etiqueta y **valida HTML contra PDF**; si discrepan, no se guarda nada.
+- **Backfill completo**: **154 sorteos** (concursos 5658–5811,
+  2026-09-01 → 2026-11-28 = 77 días × 2), **0 fallidos**, secuencia sin
+  huecos, 0 números malformados/fuera de rango, 0 claves duplicadas.
+- **Esquema aplicado** con `supabase db query --linked -f
+  poceada-federal/schema.sql` (tablas verificadas ausentes antes de
+  crearlas; funciones `IMMUTABLE` para los CHECK).
+- **Predicciones**: Top-5 de 8 números para el concurso 5812 generado y
+  guardado con `sorteo_objetivo` **antes** de conocer el resultado;
+  idempotente (una segunda corrida no duplica filas).
+- **Workflow** `.github/workflows/update.yml`: 4 corridas/día lun–sáb
+  (14:40 / 15:40 / 20:40 / 21:40 ART = `40 17`, `40 18`, `40 23`,
+  `40 0 * * 2-7` UTC), con `concurrency` para evitar carreras.
+
+### 9.2 Backtest walk-forward (100 evaluaciones: 80 train + 20 holdout)
+
+Resultado real documentado en `poceada-federal/README.md` §8:
+
+- train: **+0.1765** aciertos vs azar (IC 95 % [+0.022, +0.331],
+  p = 0.0335, lift 1.10, 4/4 bloques positivos);
+- holdout: **−0.0600** (IC [−0.290, +0.170], p = 0.64, lift 0.99);
+- **veredicto: `evidencia mixta` → NO se declara ventaja sobre el azar.**
+
+**No se cambiaron pesos ni fórmulas** de ningún modelo (la grilla
+comparó 4 configuraciones y ninguna adoptada gana de forma replicable).
+
+### 9.3 Dos defectos detectados y corregidos durante la calibración
+
+1. **Bug de muestreo** en `predictor.generar_ranking`: el bucle se
+   cortaba al juntar 5 candidatas, así que `muestras` no aportaba y los
+   pesos de pares/tríos no decidían nada (configuraciones con pesos
+   distintos daban resultados idénticos en 80 evaluaciones). Corregido y
+   verificado (pesos distintos → conjuntos distintos); la predicción de
+   5812 se regeneró con el código final (respaldo de las filas previas en
+   Temp).
+2. **Criterio 3 del veredicto demasiado laxo** en `backtest.py`:
+   declaraba "ventaja demostrada" con holdout negativo. Endurecido a
+   consistencia de dirección (holdout ≥ 0) — hace más difícil declarar
+   ventaja, nunca más fácil — y documentado en README §7.4 con su
+   historial.
+
+### 9.4 Verificación (2026-11-29)
+
+- `npm run typecheck` → 0 errores · `npm run lint` → 0 errores / 5
+  warnings (las preexistentes) · `npm test` → **242 tests / 22 archivos** ·
+  `npm run build` → OK.
+- **Secretos**: ningún JWT/URL de Supabase en archivos commiteables
+  (verificado con grep sobre los archivos nuevos); `poceada-federal/.env`
+  está ignorado por `.gitignore` (regla `.env` de la raíz); sólo se
+  commitea `.env.example` con placeholders. `.gitignore` exime
+  `!poceada-federal/**/*.py` de la regla global `*.py`.
+- **Nada de esto promete aciertos**: los sorteos son eventos
+  independientes; el README del módulo lo declara explícitamente.
+
+### 9.5 Pendiente manual del usuario
+
+- **Agregar los secrets del repo** (Settings → Secrets and variables →
+  Actions): `SUPABASE_URL` y `SUPABASE_SERVICE_KEY`. Sin ellos el
+  workflow `update.yml` falla a propósito en el paso "Verificar secretos
+  presentes".

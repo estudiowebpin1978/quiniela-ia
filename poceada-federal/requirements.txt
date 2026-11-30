@@ -1,0 +1,7 @@
+# Dependencias del pipeline de Poceada Federal (Python 3.10+).
+# Instalar con:  pip install -r requirements.txt
+requests>=2.31,<3
+beautifulsoup4>=4.12,<5
+supabase>=2.4,<3
+python-dotenv>=1.0,<2
+pypdf>=4,<6
