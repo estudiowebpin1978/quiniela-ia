@@ -1,0 +1,27 @@
+name: _diag-poceada (temporal)
+
+# Workflow de diagnóstico: comprueba desde el runner de GitHub si el sitio
+# oficial es alcanzable y por cuál endpoint. Se borra después de usarlo.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Probe de conectividad
+        run: |
+          probe() {
+            printf '%s\n  -> ' "$1"
+            curl -sS -o /dev/null -w 'http=%{http_code} connect=%{time_connect}s total=%{time_total}s\n' --connect-timeout 12 --max-time 25 "$1" || printf 'FALLO de conexion\n'
+          }
+          probe "https://example.com/"
+          probe "https://apps.loteriasantafe.gov.ar:8443/Extractos/paginas/mostrarPoceadaFederal.xhtml?display=0"
+          probe "http://apps.loteriasantafe.gov.ar:8078/Extractos/paginas/mostrarPoceadaFederal.xhtml?display=0"
+          probe "https://jasper2.loteriasantafe.gov.ar/"
+          probe "https://www.loteriasantafe.gov.ar/"
