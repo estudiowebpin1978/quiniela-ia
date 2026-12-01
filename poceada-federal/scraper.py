@@ -50,7 +50,7 @@ from pypdf import PdfReader
 
 # ─── Constantes de la fuente ────────────────────────────────────────────────
 
-URL_BASE = "https://apps.loteriasantafe.gov.ar:8443"
+URL_BASE = "http://apps.loteriasantafe.gov.ar:8078"
 RUTA_EXTRACTO = "/Extractos/paginas/mostrarPoceadaFederal.xhtml"
 URL_CONSULTA = f"{URL_BASE}{RUTA_EXTRACTO}?display=0"
 

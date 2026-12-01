@@ -22,7 +22,7 @@
 - **Cortocircuito idempotencia**: Si el sorteo ya existe con estado completo → HTTP 200, sin scraping ni recálculo
 - **Tablas afectadas** (esquema `public`): `sorteos`, `predicciones_generadas`, `estadisticas_numeros`
 - **CRON_SECRET** protegido en Secrets/Variables de Actions
-- **Workflow failing** por timeout oficial `apps.loteriasantafe.gov.ar:8443` (Secrets OK, DNS/conn blocked). Ver en sección de investigación.
+- **Workflow**: cron-job.org jobs 8845214/8845223 eliminados. **FIX**: cambiado `URL_BASE` en `scraper.py` de `https://apps.loteriasantafe.gov.ar:8443` a `http://apps.loteriasantafe.gov.ar:8078` (espejo HTTP ✅ 200). Workflow listo para reejecutarse.
 
 ## Endpoint crítico — `/api/poceada`
 - `force-dynamic` + `getSupabaseAdmin()` + `.schema("public")` (PostgREST default schema es `api`; tablas viven en `public`)

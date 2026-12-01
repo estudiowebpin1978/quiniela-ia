@@ -312,7 +312,7 @@ comparó 4 configuraciones y ninguna adoptada gana de forma replicable).
   Actions): `SUPABASE_URL` y `SUPABASE_SERVICE_KEY`. Sin ellos el
   workflow `update.yml` falla a propósito en el paso "Verificar secretos
   presentes".
-- **Resolver timeout** `apps.loteriasantafe.gov.ar:8443` en GitHub Actions.
+- **Resolver timeout** `apps.loteriasantafe.gov.ar:8443` → **FIX APLICADO**: cambiado `URL_BASE` en `poceada-federal/scraper.py` de `https://apps.loteriasantafe.gov.ar:8443` a `http://apps.loteriasantafe.gov.ar:8078` (espejo HTTP ✅ 200). Workflow `update.yml` listo para reejecutarse sin timeout.
   Secrets correctos pero el runner no alcanza a alcanzar el sitio oficial.
   Verificar espejo HTTP `:8078` o endpoint JSON alterno. Jobs
   cron-job.org 8845214/8845223 ya eliminados.
