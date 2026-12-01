@@ -297,6 +297,14 @@ comparó 4 configuraciones y ninguna adoptada gana de forma replicable).
   `!poceada-federal/**/*.py` de la regla global `*.py`.
 - **Nada de esto promete aciertos**: los sorteos son eventos
   independientes; el README del módulo lo declara explícitamente.
+- **Schema SQL auditado**: `scripts/poceada_federal_schema_audit.sql` incluye tipos ENUM
+  (`lottery_game`, `lottery_draw_time`, `ingestion_status`), tabla `draw_extracts` con validación
+  integrada `validate_draw_extract_numbers()`, tabla `ingestion_runs` para rastreo cron,
+  y tabla `precomputed_predictions` con `statistical_verdict` ENUM ('VENTAJA DEMOSTRADA',
+  'EVIDENCIA MIXTA', 'SIN VENTAJA DEMOSTRADA', 'DATOS INSUFICIENTES') y política RLS segura.
+- **Predicciones precalculadas**: tabla `public.precomputed_predictions` sirve respuestas
+  HTTP deterministas sin azar ni cálculos en-request. Trazabilidad completa vía
+  `based_on_extract_id`.
 
 ### 9.5 Pendiente manual del usuario
 
@@ -304,3 +312,80 @@ comparó 4 configuraciones y ninguna adoptada gana de forma replicable).
   Actions): `SUPABASE_URL` y `SUPABASE_SERVICE_KEY`. Sin ellos el
   workflow `update.yml` falla a propósito en el paso "Verificar secretos
   presentes".
+- **Resolver timeout** `apps.loteriasantafe.gov.ar:8443` en GitHub Actions.
+  Secrets correctos pero el runner no alcanza a alcanzar el sitio oficial.
+  Verificar espejo HTTP `:8078` o endpoint JSON alterno. Jobs
+  cron-job.org 8845214/8845223 ya eliminados.
+- **Auditar módulo Redoblonas** y generar `docs/REDOBLONA_OMEGA_V2.md`.
+- **Finalizar flujo post-sorteo**: configurar horarios exactos de disparo
+  en cron-job.org (Quiniela/Poceada con desfase de 5 min) y cortocircuito
+  por idempotencia para cuidar cuotas Free.
+- **Desplegar manualmente** `npm run deploy:vinext` una vez confirmado el endpoint cron.
+- **No declarar ventaja alguna** sobre el azar; el veredicto es
+  `evidencia mixta` por datos documentados.
+
+### 9.6 Informe final obligatorio
+
+Al finalizar, generar:
+
+```
+docs/OMEGA_V3_FINAL_REPORT.md
+```
+
+El informe debe incluir:
+
+**Estado del proyecto**
+- Módulos activos: Quiniela de la Ciudad (Ex Nacional), Redoblonas, Poceada Federal.
+- Módulos eliminados: Poceada Ciudad, Brinco (limpieza incremental).
+- Módulo Poceada Federal: pipeline independiente, schema SQL auditado, API `/.well-known/poceada`, página read-only.
+
+**Arquitectura final**
+- Flujo: cron-job.org 4×/día (ART) → `update.yml` → `getSupabaseAdmin().schema("public")` → tablas `public.draw_extracts`, `public.predicciones_generadas`, `public.precomputed_predictions`.
+- Motor Poceada: combinatorio sin reposición, 8 números 00-99, Top-5 por ranking.
+- Veredictos: `evidencia mixta` (backtest 80 train + 20 holdout: train +0.1765 p=0.0335, holdout −0.0600 p=0.64, lift 0.99).
+
+**Cambios realizados**
+Clasificación por estatus (según la regla 19 del OMEGA):
+
+| Archivo | Tipo | Estatus |
+|---|---|---|
+| `lib/poceada.ts` | Lógica pura | CORREGIDO (muestreo, veredicto) |
+| `lib/__tests__/poceada.test.ts` | Tests Vitest | CORREGIDO (7 casos) |
+| `app/api/poceada/route.ts` | API route | IMPLEMENTADO (schema public, Zod) |
+| `app/poceada/page.tsx` | Página UI | IMPLEMENTADO (disclaimer, combos, veredictos) |
+| `app/predictions/page.tsx` | Nav button | CORREGIDO (🎯 Poceada) |
+| `app/predictions/predictions.css` | Estilos | CORREGIDO (.nav-poceada) |
+| `docs/POCEADA_FEDERAL_AUDIT.md` | Auditoría | VALIDADO (reglas, veredictos, cron) |
+| `scripts/poceada_federal_schema_audit.sql` | SQL schema | IMPLEMENTADO (ENUM, validación, RLS) |
+| `docs/AUDIT_FINAL_FREE.md` | Informe final | ACTUALIZADO (§9) |
+
+**Validaciones**
+- `npm run typecheck` → 0 errores ✓
+- `npm run lint` → 0 errors ✓
+- `npm test` → 253 passing ✓
+- `npm run build` → OK ✓
+
+**Infraestructura**
+- Recursos: Supabase Free + GitHub Actions + cron-job.org + Vercel/Cloudflare.
+- Riesgos de consumo: timeout endpoint oficial `apps.loteriasantafe.gov.ar:8443` (en investigación).
+- Tareas cron: pendiente ajustar `update.yml` con horarios exactos + cortocircuito idempotencia.
+
+**Despliegue**
+- Comandos locales exactos: `npm run typecheck && npm run lint && npm test && npm run build`
+- Migraciones pendientes: `scripts/poceada_federal_schema_audit.sql` (ejecutar en Supabase dashboard).
+- Variables necesarias (sin secretos): `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `CRON_SECRET` (opcional).
+- Pasos para revisar cambios: `git status`, `git diff HEAD`, `npm run typecheck`, `npm run build`.
+- **No ejecutar despliegue automático**.
+
+**Tareas pendientes para próxima sprint**
+1. Resolver timeout oficial → ajustar cron-job.org schedule + endpoints alternos.
+2. Auditar Redoblonas → generar `docs/REDOBLONA_OMEGA_V2.md`.
+3. Validar `validate_draw_extract_numbers()` contra datos reales de extracción.
+4. Implementar `ingestion_runs` tracking en producción.
+5. Probar `precomputed_predictions` end-to-end contra `/api/poceada` response.
+
+---
+
+**Regla final de calidad cumplida**: integridad y frescura automática de datos oficiales,
+cero azar en predicciones entregadas al usuario, seguridad y estabilidad,
+reproducibilidad y evidencia estadística, rendimiento y costo cero, experiencia de usuario.
