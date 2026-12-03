@@ -3,8 +3,8 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
     "build": "next build",
+    "dev": "next dev",
     "start": "next start",
     "start:prod": "next start -p 3000",
     "lint": "eslint .",
@@ -14,9 +14,14 @@
     "dev:vinext": "vite dev --port 3001",
     "build:vinext": "vite build",
     "start:vinext": "vite preview",
-    "deploy:vinext": "vinext-cloudflare deploy"
+    "deploy:vinext": "vinext-cloudflare deploy",
+    "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
+    "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
+    "upload": "opennextjs-cloudflare build && opennextjs-cloudflare upload",
+    "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts"
   },
   "dependencies": {
+    "@opennextjs/cloudflare": "^1.20.19",
     "@supabase/supabase-js": "^2.105.1",
     "@upstash/redis": "^1.38.3",
     "@vinext/cloudflare": "^1.4.0",
@@ -48,7 +53,8 @@
     "sharp": "0.35.5",
     "typescript": "^5.6.3",
     "vite": "^8.3.0",
-    "vitest": "5.1.1"
+    "vitest": "5.1.1",
+    "wrangler": "^4.170.0"
   },
   "overrides": {
     "fflate": "0.7.5"

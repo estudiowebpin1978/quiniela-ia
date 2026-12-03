@@ -44,6 +44,30 @@ type PoceadaData = z.infer<typeof PoceadaResponseSchema>
 
 const VEREDICTO = "evidencia mixta"
 
+function aciertoColor(aciertos: number | null, evaluado: boolean) {
+  if (!evaluado) return "var(--text-muted)"
+  if (aciertos !== null && aciertos >= 5) return "rgba(34,197,94,.20)"
+  if (aciertos !== null && aciertos >= 3) return "rgba(34,197,94,.15)"
+  if (aciertos !== null && aciertos >= 1) return "rgba(34,197,94,.10)"
+  return "rgba(239,68,68,.10)"
+}
+
+function aciertoBorder(aciertos: number | null, evaluado: boolean) {
+  if (!evaluado) return "var(--border-default)"
+  if (aciertos !== null && aciertos >= 5) return "#22c55e"
+  if (aciertos !== null && aciertos >= 3) return "#10b981"
+  if (aciertos !== null && aciertos >= 1) return "#34d399"
+  return "#f87171"
+}
+
+function aciertoShadow(aciertos: number | null, evaluado: boolean) {
+  if (!evaluado) return "0 4px 0 rgba(0,0,0,.4), 0 8px 20px rgba(0,0,0,.5)"
+  if (aciertos !== null && aciertos >= 5) return "0 4px 0 #14532d, 0 8px 20px #059669"
+  if (aciertos !== null && aciertos >= 3) return "0 4px 0 #166534, 0 8px 20px #16a34a"
+  if (aciertos !== null && aciertos >= 1) return "0 4px 0 #1e7e34, 0 8px 20px #22c55e"
+  return "0 4px 0 #991b1b, 0 8px 20px #f87171"
+}
+
 export default function PoceadaPage() {
   const [data, setData] = useState<PoceadaData | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -70,6 +94,11 @@ export default function PoceadaPage() {
 
   // Narrowing explícito: `ok` booleano no estrecha el tipo de `data`.
   const datos = !loading && data && data.ok === true ? data : null
+
+  // Set de números oficiales para búsqueda rápida de aciertos
+  const numerosOficiales = datos?.ultimoSorteo?.numeros
+    ? new Set(datos.ultimoSorteo.numeros.map(n => Number(n)))
+    : new Set<number>()
 
   return (
     <div
@@ -289,23 +318,37 @@ export default function PoceadaPage() {
                       {p.ranking}
                     </span>
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                      {p.combinacion.map((n, i) => (
-                        <span
-                          key={`${n}-${i}`}
-                          style={{
-                            fontSize: 15,
-                            fontWeight: 800,
-                            padding: "6px 9px",
-                            borderRadius: 9,
-                            background: "rgba(0,229,255,.08)",
-                            border: "1px solid rgba(0,229,255,.22)",
-                            color: "var(--text-primary)",
-                            fontVariantNumeric: "tabular-nums",
-                          }}
-                        >
-                          {formatoNumero(n)}
-                        </span>
-                      ))}
+                      {p.combinacion.map((n, i) => {
+                        const esAcierto = numerosOficiales.has(Number(n))
+                        const isGreen = esAcierto && p.evaluado
+                        const bg = isGreen
+                          ? "rgba(34,197,94,.25)"
+                          : "rgba(0,229,255,.08)"
+                        const border = isGreen ? "#22c55e" : "rgba(0,229,255,.22)"
+                        const shadow = isGreen
+                          ? "0 4px 0 #14532d, 0 8px 20px #059669"
+                          : "0 4px 0 rgba(0,0,0,.4), 0 8px 20px rgba(0,0,0,.5)"
+
+                        return (
+                          <span
+                            key={`${n}-${i}`}
+                            style={{
+                              fontSize: 14,
+                              fontWeight: 800,
+                              padding: "5px 8px",
+                              borderRadius: 8,
+                              background: bg,
+                              border: `1px solid ${border}`,
+                              color: "var(--text-primary)",
+                              fontVariantNumeric: "tabular-nums",
+                              boxShadow: shadow,
+                              transition: "box-shadow 0.2s",
+                            }}
+                          >
+                            {formatoNumero(n)}
+                          </span>
+                        )
+                      })}
                     </div>
                   </div>
                   <div style={{ fontSize: 11, color: "var(--text-muted)", textAlign: "right" }}>

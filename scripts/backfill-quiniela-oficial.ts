@@ -9,6 +9,9 @@
  */
 import { createClient, SupabaseClient } from "@supabase/supabase-js"
 
+// Utilidades de validación compartidas
+import { validarExtractoCompleto, esTurnoOficial, fechaAFechaNum, detectarHuecosTemporales, generarReporteIntegridad } from "./backfill-utils"
+
 const TURNOS: Record<string, string> = {
   PRE: "Previa",
   PRIM: "Primera",
@@ -119,7 +122,23 @@ async function main() {
   const FROM = process.env.BACKFILL_FROM || "2025-09-01"
   const TO = process.env.BACKFILL_TO || "2026-03-01"
 
-  console.log(`[1/4] Buscando límites de sorteo para ${FROM}..${TO}`)
+  console.log(`[1/4] Verificando idempotencia y límites de sorteo para ${FROM}..${TO}`)
+
+// Idempotencia: si ya procesamos este rango hoy, salir temprano (Early Exit)
+const hoy = new Date().toISOString().slice(0, 10)
+const { data: hoyRows } = await supabase
+  .from("draws")
+  .select("id, date")
+  .gte("date", FROM)
+  .lte("date", TO)
+const yaProcesadoHoy = hoyRows && hoyRows.length > 0
+if (yaProcesadoHoy) {
+  console.log(`  ✅ Idempotencia: ya hay ${hoyRows.length} filas para el rango de hoy. Abortando Early Exit.`)
+  console.log("DONE")
+  process.exit(0)
+}
+
+// Búsqueda de límites de sorteo
   const lo = await findBound(FROM, 50000, 53000, "first")
   const hi = await findBound(TO, 50000, 53000, "last")
   console.log(`  sorteos ${lo}..${hi} (${hi - lo + 1} requests)`)
@@ -138,42 +157,58 @@ async function main() {
   console.log(`  descargados=${results.filter(Boolean).length} vacíos/inválidos=${emptyCount} claves=${oficial.size}`)
   void modals
 
-  console.log(`[3/4] Comparando con filas de DB (source=numerosenvivo, quiniela)`)
-  const dbRows: any[] = []
-  const PAGE = 1000
-  for (let from = 0; ; from += PAGE) {
-    const { data: page, error: pageErr } = await supabase
-      .from("draws")
-      .select("id,date,turno,numbers,source")
-      .in("turno", Object.values(TURNOS))
-      .gte("date", FROM)
-      .lte("date", TO)
-      .order("date", { ascending: true })
-      .order("turno", { ascending: true })
-      .range(from, from + PAGE - 1)
-    if (pageErr) throw pageErr
-    dbRows.push(...(page || []))
-    if (!page || page.length < PAGE) break
-  }
-  const nvRows = dbRows.filter((r) => (r.source || "").includes("numerosenvivo"))
-  const otherRows = dbRows.filter((r) => !(r.source || "").includes("numerosenvivo"))
-  console.log(`  filas en rango=${dbRows.length} (numerosenvivo=${nvRows.length}, otras=${otherRows.length})`)
+  console.log(`[3/4] Validando integridad de extracto completo y comparando con DB`)
 
-  let updated = 0, alreadyOk = 0, noOfficial = 0
-  let otherMismatch = 0
-  let inserted = 0
-  const pending: { id: string; numbers: number[] }[] = []
+// Validación: cada sorteo debe tener exactamente 20 números (regla Quiniela)
+function validarExtractoCompleto(numbers: number[]): boolean {
+  return Array.isArray(numbers) && numbers.length === 20
+}
 
-  for (const r of nvRows) {
-    const off = oficial.get(keyOf(r.date, r.turno))
-    if (!off) {
-      noOfficial++
-      console.log(`  [SIN OFICIAL] ${r.date} ${r.turno} src=${r.source} nums=${[...r.numbers].sort((a, b) => a - b).join(",")}`)
-      continue
-    }
-    if (sameNumbers(r.numbers, off.numbers)) { alreadyOk++; continue }
-    pending.push({ id: r.id, numbers: off.numbers })
+// Contador de violaciones de extracto
+let extractoIncompleto = 0
+
+const dbRows: any[] = []
+const PAGE = 1000
+for (let from = 0; ; from += PAGE) {
+  const { data: page, error: pageErr } = await supabase
+    .from("draws")
+    .select("id,date,turno,numbers,source")
+    .in("turno", Object.values(TURNOS))
+    .gte("date", FROM)
+    .lte("date", TO)
+    .order("date", { ascending: true })
+    .order("turno", { ascending: true })
+    .range(from, from + PAGE - 1)
+  if (pageErr) throw pageErr
+  dbRows.push(...(page || []))
+  if (!page || page.length < PAGE) break
+}
+const nvRows = dbRows.filter((r) => (r.source || "").includes("numerosenvivo"))
+const otherRows = dbRows.filter((r) => !(r.source || "").includes("numerosenvivo"))
+console.log(`  filas en rango=${dbRows.length} (numerosenvivo=${nvRows.length}, otras=${otherRows.length})`)
+
+let updated = 0, alreadyOk = 0, noOfficial = 0
+let otherMismatch = 0
+let extractedOk = 0
+let inserted = 0
+const pending: { id: string; numbers: number[] }[] = []
+
+for (const r of nvRows) {
+  // Validación: el registro DB debe tener 20 números (regla Quiniela)
+  if (!validarExtractoCompleto(r.numbers)) {
+    extractoIncompleto++
+    console.log(`  [EXTRACTO INCOMPLETO] ${r.date} ${r.turno} nums.length=${r.numbers.length}`)
+    continue
   }
+  const off = oficial.get(keyOf(r.date, r.turno))
+  if (!off) {
+    noOfficial++
+    console.log(`  [SIN OFICIAL] ${r.date} ${r.turno} src=${r.source} nums=${[...r.numbers].sort((a, b) => a - b).join(",")}`)
+    continue
+  }
+  if (sameNumbers(r.numbers, off.numbers)) { alreadyOk++; extractedOk++; continue }
+  pending.push({ id: r.id, numbers: off.numbers })
+}
   const dbKeys = new Set(dbRows.map((r) => keyOf(r.date, r.turno)))
   const missing: string[] = []
   for (const k of oficial.keys()) if (!dbKeys.has(k)) missing.push(k)
@@ -203,6 +238,12 @@ async function main() {
     console.log(`  filas recientes sin oficial aún (no tocar, publicación pendiente)=${unpublishedRecent.length}`)
     for (const r of unpublishedRecent) console.log(`     pendiente: ${r.date} ${r.turno} src=${r.source}`)
   }
+
+  // === REPORTE DE INTEGRIDAD PARA AUDITORÍA ===
+  const integridad = generarReporteIntegridad(dbRows, oficial)
+  console.log(`  📊 INTEGRIDAD: total=${integridad.totalFilas}, conOficial=${integridad.conSorteoOficial}, sinOficial=${integridad.sinSorteoOficial}`)
+  console.log(`  📊 INTEGRIDAD: extractoIncompleto=${integridad.extractoIncompleto}${integridad.huecoTemporal}`)
+  console.log(`  📊 INTEGRIDAD: porcenciaOficial=${integridad.porcenciaOficial}%`)
 
   const QUINIELA_GAME_ID = "ac593199-c299-4f03-b1b7-8675fe4fa6d9"
   if (apply) {

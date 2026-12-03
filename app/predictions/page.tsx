@@ -1143,7 +1143,6 @@ function mostrarNotifResultado(turno: string, numeros: string[], aciertos: strin
             {(pr || userRole === "admin") && <span className="pp">{userRole === "admin" ? "👑 ADMIN" : "⭐ PREMIUM"}</span>}
             {!guestMode && <GamificationBadge compact />}
             {em && <span className="ne">{em.split("@")[0]}</span>}
-            <a href="/poceada" className="nav-poceada" title="Poceada Federal (Santa Fe)">🎯 Poceada</a>
             {userRole === "admin" && <a href="/admin" className="nav-admin">⚙️ Admin</a>}
             <RealtimeBadge />
             <NotificationBell />
@@ -1260,6 +1259,7 @@ function mostrarNotifResultado(turno: string, numeros: string[], aciertos: strin
               <button className="btn3d btn-gen btn-game" onClick={() => { setTab("mis"); cargarMisPreds(tkRef.current); }} style={{ opacity: ld ? 0.6 : 1, background: "linear-gradient(135deg,rgba(34,197,94,.18),rgba(34,197,94,.08))", color: "#15803d", boxShadow: "0 8px 0 #15803d,0 12px 36px rgba(34,197,94,.5),inset 0 2px 0 rgba(255,255,255,.3),inset 0 -2px 0 rgba(0,0,0,.15)" }}>
                 🗂️ Análisis Guardados
               </button>
+              <button className="btn3d btn-gen btn-game" style={{ marginTop: "12px", opacity: ld ? 0.6 : 1, background: "linear-gradient(180deg,#3b82f6 0%,#1d4ed8 50%,#1e40af 100%)", color: "#fff", boxShadow: "0 8px 0 #1e3a8a,0 12px 36px rgba(30,64,175,.5),inset 0 2px 0 rgba(255,255,255,.3),inset 0 -2px 0 rgba(0,0,0,.15)", fontSize: 11, cursor: ld ? "wait" : "pointer", fontFamily: "inherit" }} onClick={() => { sound.whoosh(); window.location.href = "/poceada" }}>📊 Poceada Federal</button>
               <div style={{ fontSize: 12, color: "#94a3b8", textAlign: "center" }}>🔔 Activa la campanita para recibir avisos de resultados y coincidencias.</div>
             </div>
           )}

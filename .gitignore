@@ -27,3 +27,13 @@ _run_*.js
 /dist/
 .vinext/
 .cloudflare/
+
+# OpenNext
+.open-next
+
+# wrangler files
+.wrangler
+.dev.vars*
+!.dev.vars.example
+
+!.env.example
