@@ -13,7 +13,6 @@ import { NextResponse } from "next/server"
 import { getSupabaseAdmin } from "@/lib/supabase-client"
 import logger from "@/lib/logger"
 import { seleccionarObjetivo, type PrediccionFila } from "@/lib/poceada"
-import { execSync } from "child_process"
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 30
@@ -39,16 +38,28 @@ export async function GET() {
     return NextResponse.json({ ok: false, error: "DB unavailable" }, { status: 503 })
   }
 
-  // --- NUEVO: Actualización automática de datos antes de servir respuesta ---
-  // Esto asegura que las predicciones siempre tengan datos oficiales frescos.
-  // Ejecuta sincronizar() + recalcular_estadisticas() del pipeline Python.
-  try {
-    execSync("cd C:\\\\Users\\\\usuario\\\\quiniela-ia\\\\poceada-federal && python -c \"import sys; sys.path.insert(0, '.'); from ingesta import sincronizar, recalcular_estadisticas; sincronizar(cuantos=4); recalcular_estadisticas()\"", {
-      stdio: 'ignore'
-    });
-    logger.info("poceada: datos actualizados automáticamente antes de servir respuesta");
-  } catch (e) {
-    logger.warn("poceada: actualización automática falló, usando datos cacheados");
+  // --- Actualización automática de datos (sólo donde hay Python) ---
+  // En Cloudflare Workers no existe `child_process` ni el pipeline Python:
+  // ahí la frescura la da el cron de GitHub Actions (`update.yml`), que
+  // sincroniza Supabase con la fuente oficial. En local sí se puede
+  // refrescar antes de servir; se activa con POCEADA_AUTOSYNC=1.
+  if (process.env.POCEADA_AUTOSYNC === "1") {
+    try {
+      const { execSync } = await import("child_process")
+      const { existsSync } = await import("fs")
+      const pipelineDir = process.env.POCEADA_DIR ?? "./poceada-federal"
+      if (existsSync(pipelineDir)) {
+        execSync(
+          `cd "${pipelineDir}" && python -c "import sys; sys.path.insert(0, '.'); from ingesta import sincronizar, recalcular_estadisticas; sincronizar(cuantos=4); recalcular_estadisticas()"`,
+          { stdio: "ignore", timeout: 25000 },
+        )
+        logger.info("poceada: datos actualizados automáticamente antes de servir respuesta")
+      }
+    } catch (e) {
+      logger.warn("poceada: actualización automática falló, usando datos en BD", {
+        error: e instanceof Error ? e.message : String(e),
+      })
+    }
   }
   // --------------------------------------------------------------
 

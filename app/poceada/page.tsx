@@ -181,7 +181,9 @@ export default function PoceadaPage() {
             <p style={{ margin: 0, fontSize: 14, color: "var(--text-muted)" }}>
               Cargando predicciones…
             </p>
-            <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
+            <style>{`@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes numIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion: reduce){.num-in{animation:none!important}}`}</style>
           </div>
         )}
 
@@ -332,6 +334,7 @@ export default function PoceadaPage() {
                         return (
                           <span
                             key={`${n}-${i}`}
+                            className="num-in"
                             style={{
                               fontSize: 14,
                               fontWeight: 800,
@@ -343,6 +346,7 @@ export default function PoceadaPage() {
                               fontVariantNumeric: "tabular-nums",
                               boxShadow: shadow,
                               transition: "box-shadow 0.2s",
+                              animation: "numIn 0.3s ease-out"
                             }}
                           >
                             {formatoNumero(n)}
