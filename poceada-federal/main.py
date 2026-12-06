@@ -8,6 +8,7 @@ Uso (desde `poceada-federal/`):
     python main.py stats        # recalcula frecuencias y atrasos (0..99)
     python main.py eval         # cruza predicciones pendientes con sorteos reales
     python main.py predict      # genera el Top-5 para el próximo concurso
+    python main.py actualizar   # ciclo fresco: scrape + eval + stats + predict
     python main.py backtest     # walk-forward sobre los últimos 100 sorteos
 
 Nada de esto imprime secretos: sólo informes de trabajo.
@@ -37,15 +38,16 @@ def _mostrar(informe: dict) -> None:
 
 # ─── Predicciones ───────────────────────────────────────────────────────────
 
-def cmd_predict(args: argparse.Namespace) -> dict:
+def cmd_predict(args: argparse.Namespace, *, actualizar_datos: bool = True) -> dict:
     """Genera el Top-5 para el próximo concurso (actualiza datos automáticamente)."""
 
-    # --- NUEVO: actualizar datos automáticamente antes de predecir ---
-    # Esto asegura que las estadísticas y los sorteos estén al día.
+    # --- Actualización automática antes de predecir ---
+    # Asegura que las estadísticas y los sorteos estén al día.
     # Se usa cuantos=4 para cubrir los 2 sorteos de hoy + un par de días de cola.
-    ingesta.sincronizar(cuantos=4)
-    ingesta.recalcular_estadisticas()
-    # --------------------------------------------------------------
+    # `actualizar_datos=False` cuando el llamador ya sincronizado en este ciclo.
+    if actualizar_datos:
+        ingesta.sincronizar(cuantos=4)
+        ingesta.recalcular_estadisticas()
 
     c = cliente()
     filas = (
@@ -132,14 +134,18 @@ def cmd_stats(_args: argparse.Namespace) -> dict:
     return ingesta.recalcular_estadisticas()
 
 
-def cmd_actualizar(_args: argparse.Namespace) -> dict:
-    """Actualiza los datos: sincroniza sorteos y recalcula estadísticas.
+def cmd_actualizar(args: argparse.Namespace) -> dict:
+    """Actualiza datos de punta a punta: sincroniza, evalúa, recalcula y
+    asegura predicciones para el próximo concurso.
 
-    Sin generar predicciones. Útil para dejar los historiales siempre frescos.
+    Es el ciclo "fresco" que usa la API: nunca deja predicciones apuntando a
+    un sorteo ya jugado sin evaluar, y genera el Top-5 del próximo concurso
+    si todavía no existe (idempotente — no regenera si ya está).
     """
     informe = {"scrape": ingesta.sincronizar(cuantos=4)}
+    informe["eval"] = ingesta.evaluar_predicciones()
     informe["stats"] = ingesta.recalcular_estadisticas()
-    _mostrar(informe)
+    informe["predict"] = cmd_predict(args, actualizar_datos=False)
     return informe
 
 
@@ -176,7 +182,10 @@ def construir_parser() -> argparse.ArgumentParser:
     st = sub.add_parser("stats", help="recalcula estadísticas por número")
     st.set_defaults(func=cmd_stats)
 
-    au = sub.add_parser("actualizar", help="actualiza datos: sincroniza sorteos y estadísticas")
+    au = sub.add_parser(
+        "actualizar",
+        help="ciclo fresco: sincroniza, evalúa, recalcula y predice si falta",
+    )
     au.set_defaults(func=cmd_actualizar)
 
     ev = sub.add_parser("eval", help="evalúa predicciones pendientes")

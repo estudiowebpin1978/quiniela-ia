@@ -41,18 +41,20 @@ export async function GET() {
   // --- Actualización automática de datos (sólo donde hay Python) ---
   // En Cloudflare Workers no existe `child_process` ni el pipeline Python:
   // ahí la frescura la da el cron de GitHub Actions (`update.yml`), que
-  // sincroniza Supabase con la fuente oficial. En local sí se puede
-  // refrescar antes de servir; se activa con POCEADA_AUTOSYNC=1.
+  // sincroniza Supabase con la fuente oficial. En local sí se refresca antes
+  // de servir (scrape + eval + stats + predict-if-missing); se activa con
+  // POCEADA_AUTOSYNC=1.
   if (process.env.POCEADA_AUTOSYNC === "1") {
     try {
       const { execSync } = await import("child_process")
       const { existsSync } = await import("fs")
       const pipelineDir = process.env.POCEADA_DIR ?? "./poceada-federal"
-      if (existsSync(pipelineDir)) {
-        execSync(
-          `cd "${pipelineDir}" && python -c "import sys; sys.path.insert(0, '.'); from ingesta import sincronizar, recalcular_estadisticas; sincronizar(cuantos=4); recalcular_estadisticas()"`,
-          { stdio: "ignore", timeout: 25000 },
-        )
+      if (existsSync(pipelineDir) && existsSync(`${pipelineDir}/main.py`)) {
+        execSync("python main.py actualizar", {
+          cwd: pipelineDir,
+          stdio: "ignore",
+          timeout: 25000,
+        })
         logger.info("poceada: datos actualizados automáticamente antes de servir respuesta")
       }
     } catch (e) {
