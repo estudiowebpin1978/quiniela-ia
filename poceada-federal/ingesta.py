@@ -89,14 +89,49 @@ def _procesar_etiqueta(sesion, pagina, etiqueta: str) -> tuple[str, int | None]:
     return insertar_sorteo(sorteo), sorteo.concurso
 
 
+def _sincronizar_respaldo(causa: str) -> dict:
+    """Respaldo cuando la fuente principal (apps.*) no responde.
+
+    Importa el último sorteo del PDF oficial publicado en www (mismo ente).
+    Si ese PDF tampoco es válido, se propaga `ErrorFuente` con ambas
+    causas: nada se guarda y la corrida queda en rojo (consistente con la
+    regla de no inventar datos).
+    """
+    try:
+        sorteo = scraper.sorteo_desde_pdf_alternativo()
+        accion = insertar_sorteo(sorteo)
+    except (scraper.ErrorFuente, ErrorIngesta) as exc:
+        raise scraper.ErrorFuente(
+            f"fuente principal inaccesible ({causa}); respaldo falló: {exc}"
+        ) from exc
+    return {
+        "accion": "sincronizar",
+        "fuente": "www-extracto-pdf",
+        "nota": f"apps.* inaccesible ({causa}); extracto oficial desde www",
+        "mes": sorteo.mes,
+        "opciones": 1,
+        "insertados": 1 if accion == "insertado" else 0,
+        "ya_existian": 1 if accion == "ya_existia" else 0,
+        "fallidos": [],
+        "ultimo_concurso": sorteo.concurso if accion == "insertado" else None,
+    }
+
+
 def sincronizar(cuantos: int = 4) -> dict:
     """Importa los últimos `cuantos` sorteos publicados del mes vigente.
 
     Con cuantos=4 se cubren los 2 sorteos de hoy y un par de días de cola,
     por si la corrida anterior falló.
+
+    Si la fuente principal no responde (p. ej. desde runners de CI, donde
+    apps.* da ConnectTimeout), se intenta el respaldo del PDF oficial en
+    www antes de fallar.
     """
-    sesion = scraper.nueva_sesion()
-    pagina = scraper.obtener_pagina(sesion)
+    try:
+        sesion = scraper.nueva_sesion()
+        pagina = scraper.obtener_pagina(sesion)
+    except scraper.ErrorFuente as exc:
+        return _sincronizar_respaldo(causa=str(exc))
 
     informe = {
         "accion": "sincronizar",

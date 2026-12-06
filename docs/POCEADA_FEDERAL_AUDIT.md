@@ -75,7 +75,20 @@
 | `poceada-federal/README.md` | Sin cambios | §7.4/§8 ya documentado desde antes |
 
 ## Siguientes pasos pendientes (post-audit)
-1. **Resolver timeout** `apps.loteriasantafe.gov.ar:8443` → cron-job.org jobs 8845214/8845223 ya eliminados; falta ajustar `update.yml` y/o probeer endpoint alterno (espejo HTTP `:8078` o JSON oficial si existe).
+1. **Resolver timeout** `apps.loteriasantafe.gov.ar` → ✅ RESUELTO (2026-12-06):
+   - `URL_BASE` en `scraper.py` cambiado a `:8078` (commit `b3829b6`);
+   - probe `probe-fuente.yml`: desde runners de GitHub, `apps.*:8078` y
+     `apps.*:8443` dan ConnectTimeout, pero `www.loteriasantafe.gov.ar`
+     y `jasper2` sí responden;
+   - **respaldo agregado**: `scraper.sorteo_desde_pdf_alternativo()` lee el
+     extracto oficial en `www…/Extractos_CAS/…/extracto_30.pdf` cuando la
+     fuente principal no responde (valida concurso+fecha+hora+20 números
+     únicos; hash idéntico al de `apps.*` para el 5821). Lo activa
+     `ingesta.sincronizar()` solo; `update.yml` reintenta con
+     `--sin-scrape` como última red de seguridad (eval+stats+predict
+     nunca se saltan). Nota: el PDF de `www` puede publicarse con
+     retardo respecto de `apps.*`; la frescura diaria la aporta la
+     sincronización local (API `POCEADA_AUTOSYNC=1`).
 2. **Auditar módulo Redoblonas** independiente (`docs/REDOBLONA_OMEGA_V2.md` pendiente).
 3. **Finalizar docs/POCEADA_FEDERAL_AUDIT.md** con reglas verificadas y flujo post-sorteo.
 4. **Mantener branch** `refactor/free-quiniela-redoblonas` limpio; no mezclar con Poceada Ciudad/Brinco.

@@ -31,6 +31,14 @@ HECHOS CLAVE (corregen el spec original):
      bean parsea el concurso vacío).
   4. IAFAS (`servicios.iafas.gov.ar/ServicioExtracto/*`) devolvió 404
      el 2026-11-29: el SPA viejo ya no expone esos endpoints. No se usa.
+   5. RESPALDO: el mismo extracto oficial se publica también como PDF
+     estático en el sitio institucional (www.loteriasantafe.gov.ar,
+     ruta Extractos_CAS/.../extracto_30.pdf). Ese host SÍ responde desde
+     runners de CI (apps.* :8078/:8443 no: se observó ConnectTimeout
+     desde las IPs de GitHub). Es una sola fuente y puede publicarse con
+     retardo respecto de apps.*, por eso sólo se usa cuando la principal
+     no responde, validando el PDF entero (concurso + fecha + hora +
+     20 números únicos).
 
 Nada de esto inventa datos: si algo no cuadra se lanza `ErrorFuente` y el
 sorteo NO se guarda.
@@ -53,6 +61,14 @@ from pypdf import PdfReader
 URL_BASE = "http://apps.loteriasantafe.gov.ar:8078"
 RUTA_EXTRACTO = "/Extractos/paginas/mostrarPoceadaFederal.xhtml"
 URL_CONSULTA = f"{URL_BASE}{RUTA_EXTRACTO}?display=0"
+
+# Respaldo: extracto oficial publicado como PDF estático en el sitio
+# institucional (mismo ente). Ese host responde desde CI; apps.* no.
+# Ver "HECHOS CLAVE 5" arriba: se usa sólo si la principal no responde.
+URL_EXTRACTO_ALT = (
+    "https://www.loteriasantafe.gov.ar/Extractos_CAS/resources/Reports/"
+    "CAS/Extractos_CAS/extracto_30.pdf"
+)
 
 # Pausa entre pedidos: el sitio es de un ente público y el módulo anterior
 # también limitaba a ~700 ms. Evita martillar el servidor.
@@ -523,6 +539,45 @@ def ultimo_sorteo() -> Sorteo:
         raise ErrorFuente("la página no publica sorteos")
     return validar_sorteo(
         navegar_a_sorteo(sesion, pagina, pagina.opciones_sorteo[0])
+    )
+
+
+# ─── Fuente alterna (respaldo) ───────────────────────────────────────────────
+
+_DIAS_ES = (
+    "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo",
+)
+_MESES_ES = (
+    "", "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+    "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
+)
+
+
+def sorteo_desde_pdf_alternativo() -> Sorteo:
+    """Último sorteo desde el PDF oficial publicado en www (respaldo).
+
+    Se usa cuando apps.* no responde (p. ej. desde runners de CI). Es una
+    sola fuente —no hay HTML con que cruzar—, así que la validación es
+    interna al PDF: `parsear_pdf` exige concurso, fecha, hora y 20 números
+    únicos; acá se agrega que la fecha no sea futura. Si algo no cuadra se
+    lanza `ErrorFuente` y no se guarda nada.
+    """
+    conc, fecha, hora, numeros = parsear_pdf(leer_pdf(URL_EXTRACTO_ALT))
+    if fecha > date.today():
+        raise ErrorFuente(f"el PDF alterno trae una fecha futura: {fecha}")
+    return Sorteo(
+        concurso=conc,
+        fecha=fecha,
+        hora=hora,
+        turno=derivar_turno(hora),
+        numeros=numeros,
+        url_pdf=URL_EXTRACTO_ALT,
+        # Rótulos sintéticos con el mismo formato del sitio oficial. Sólo
+        # se usan en esta corrida (no se persisten) y derivan de la fecha
+        # real del PDF, así que `parsear_etiqueta`/`fecha_desde_etiqueta`
+        # los validan sin problema si los reciben.
+        etiqueta=f"{_DIAS_ES[fecha.weekday()]} {fecha.day} - {conc}",
+        mes=f"{_MESES_ES[fecha.month]} {fecha.year}",
     )
 
 
