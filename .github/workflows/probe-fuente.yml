@@ -1,0 +1,28 @@
+name: Probe fuente Poceada (diagnóstico)
+
+# Diagnóstico: ¿qué hosts de la fuente oficial alcanza un runner de GitHub?
+# Se usa para decidir si el scrape programado puede correr en Actions o si
+# debe ocurrir sólo donde la fuente responde (máquina local).
+# Borrar cuando ya no se necesite.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Sondear hosts de la fuente oficial
+        run: |
+          for url in \
+            "http://apps.loteriasantafe.gov.ar:8078/Extractos/paginas/mostrarPoceadaFederal.xhtml?display=0" \
+            "https://apps.loteriasantafe.gov.ar:8443/Extractos/paginas/mostrarPoceadaFederal.xhtml?display=0" \
+            "https://jasper2.loteriasantafe.gov.ar/" \
+            "https://www.loteriasantafe.gov.ar/"; do
+            echo "== $url"
+            curl -sS -o /dev/null -w "http=%{http_code} time=%{time_total}s\n" --max-time 15 "$url" || echo "FALLO curl exit=$?"
+          done

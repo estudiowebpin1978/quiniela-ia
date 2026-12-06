@@ -44,8 +44,9 @@ def cmd_predict(args: argparse.Namespace, *, actualizar_datos: bool = True) -> d
     # --- Actualización automática antes de predecir ---
     # Asegura que las estadísticas y los sorteos estén al día.
     # Se usa cuantos=4 para cubrir los 2 sorteos de hoy + un par de días de cola.
-    # `actualizar_datos=False` cuando el llamador ya sincronizado en este ciclo.
-    if actualizar_datos:
+    # `actualizar_datos=False` cuando el llamador ya sincronizó en este ciclo,
+    # y `--sin-scrape` cuando la fuente oficial no es alcanzable (CI).
+    if actualizar_datos and not bool(getattr(args, "sin_scrape", False)):
         ingesta.sincronizar(cuantos=4)
         ingesta.recalcular_estadisticas()
 
@@ -114,11 +115,19 @@ def cmd_predict(args: argparse.Namespace, *, actualizar_datos: bool = True) -> d
 # ─── Comandos ───────────────────────────────────────────────────────────────
 
 def cmd_run(args: argparse.Namespace) -> dict:
-    """Ciclo completo: importa, evalúa, recalcula y predice."""
-    informe = {"scrape": ingesta.sincronizar(cuantos=args.cuantos)}
+    """Ciclo completo: importa, evalúa, recalcula y predice.
+
+    Con `--sin-scrape` se salta la importación (para entornos donde la fuente
+    oficial no responde, p. ej. runners de CI): evalúa, recalcula y predice
+    con los datos ya cargados, sin inventar nada.
+    """
+    sin_scrape = bool(getattr(args, "sin_scrape", False))
+    informe: dict = {}
+    if not sin_scrape:
+        informe["scrape"] = ingesta.sincronizar(cuantos=args.cuantos)
     informe["eval"] = ingesta.evaluar_predicciones()
     informe["stats"] = ingesta.recalcular_estadisticas()
-    informe["predict"] = cmd_predict(args)
+    informe["predict"] = cmd_predict(args, actualizar_datos=not sin_scrape)
     return informe
 
 
@@ -170,6 +179,11 @@ def construir_parser() -> argparse.ArgumentParser:
     run.add_argument("--cuantos", type=int, default=4)
     run.add_argument("--top", type=int, default=5)
     run.add_argument("--muestras", type=int, default=20000)
+    run.add_argument(
+        "--sin-scrape",
+        action="store_true",
+        help="no scrapea: evalúa, recalcula y predice con los datos ya cargados",
+    )
     run.set_defaults(func=cmd_run)
 
     sc = sub.add_parser("scrape", help="importa los últimos sorteos publicados")
@@ -194,6 +208,11 @@ def construir_parser() -> argparse.ArgumentParser:
     pr = sub.add_parser("predict", help="genera el Top-5 del próximo concurso")
     pr.add_argument("--top", type=int, default=5)
     pr.add_argument("--muestras", type=int, default=20000)
+    pr.add_argument(
+        "--sin-scrape",
+        action="store_true",
+        help="no sincroniza antes de predecir (usa los datos ya cargados)",
+    )
     pr.set_defaults(func=cmd_predict)
 
     bt_cmd = sub.add_parser("backtest", help="walk-forward sobre los últimos sorteos")

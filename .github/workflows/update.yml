@@ -84,4 +84,15 @@ jobs:
 
       - name: Correr el pipeline
         working-directory: poceada-federal
-        run: python main.py ${{ github.event.inputs.comando || 'run' }}
+        # Si la fuente oficial no responde desde el runner (se observó
+        # ConnectTimeout desde las IPs de GitHub), se reintenta SIN scrape:
+        # eval + stats + predict sobre los datos ya cargados en Supabase.
+        # Los sorteos nuevos los ingiere la máquina local (la API los
+        # sincroniza al cargar la página). Un fallo real de eval/predict
+        # sigue dejando el job en rojo.
+        run: |
+          COMANDO="${{ github.event.inputs.comando || 'run' }}"
+          python main.py "$COMANDO" || {
+            echo "::warning::Primer intento falló (¿fuente inaccesible?). Reintento sin scrape."
+            python main.py "$COMANDO" --sin-scrape
+          }
