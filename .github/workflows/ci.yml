@@ -9,6 +9,11 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # URL pública de producción (NEXT_PUBLIC_* no es secreto). Sin ella,
+      # `getAppBaseUrl()` en app/layout.tsx lanza durante `next build`
+      # (metadataBase se resuelve al generar las páginas).
+      NEXT_PUBLIC_BASE_URL: https://quiniela-ia.httpsquiniela-ia-twovercelapp.workers.dev/
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

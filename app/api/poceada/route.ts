@@ -49,7 +49,10 @@ export async function GET() {
       const { execSync } = await import("child_process")
       const { existsSync } = await import("fs")
       const pipelineDir = process.env.POCEADA_DIR ?? "./poceada-federal"
-      if (existsSync(pipelineDir) && existsSync(`${pipelineDir}/main.py`)) {
+      if (
+        existsSync(/*turbopackIgnore: true*/ pipelineDir) &&
+        existsSync(/*turbopackIgnore: true*/ `${pipelineDir}/main.py`)
+      ) {
         execSync("python main.py actualizar", {
           cwd: pipelineDir,
           stdio: "ignore",
