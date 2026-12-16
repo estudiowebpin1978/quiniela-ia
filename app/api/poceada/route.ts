@@ -31,8 +31,24 @@ interface PoceadaResponse {
   error?: string
 }
 
+/**
+ * `getSupabaseAdmin()` LANZA si faltan las env de Supabase (no devuelve
+ * null). Sin este guard la excepción escapa del handler y Workers responde
+ * 500 con cuerpo vacío, imposible de diagnosticar desde el cliente.
+ */
+function getSupabaseAdminOrNull(): ReturnType<typeof getSupabaseAdmin> | null {
+  try {
+    return getSupabaseAdmin()
+  } catch (e) {
+    logger.error("poceada: cliente Supabase admin no disponible", {
+      error: e instanceof Error ? e.message : String(e),
+    })
+    return null
+  }
+}
+
 export async function GET() {
-  const supabase = getSupabaseAdmin()
+  const supabase = getSupabaseAdminOrNull()
 
   if (!supabase) {
     return NextResponse.json({ ok: false, error: "DB unavailable" }, { status: 503 })
