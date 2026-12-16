@@ -27,7 +27,16 @@
   },
   "vars": {
     "POCEADA_AUTOSYNC": "1",
-    "QUINIELA_AUTOSYNC": "1"
+    "QUINIELA_AUTOSYNC": "1",
+    // Públicas por diseño (NEXT_PUBLIC_* viajan en el bundle del navegador).
+    // Viven AQUÍ porque `wrangler deploy` borra del Worker las vars runtime
+    // del dashboard que no estén declaradas en este archivo (warning
+    // "override the remote configuration"). La SUPABase service_role key NO
+    // va aquí: es secreta y se guarda como Secret runtime en el dashboard.
+    "NEXT_PUBLIC_BASE_URL": "https://quiniela-ia.httpsquiniela-ia-twovercelapp.workers.dev",
+    "NEXT_PUBLIC_SUPABASE_URL": "https://wazkylxgqckjfkcmfotl.supabase.co",
+    "NEXT_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Indhemt5bHhncWNramZrY21mb3RsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzIyNDc3NTUsImV4cCI6MjA4NzgyMzc1NX0.t_P2iF1eqEo1cqBXt3R4GQV2_XzVQ0VIq_2f6VS_Q2Y",
+    "NEXT_PUBLIC_VAPID_PUBLIC_KEY": "BOYXxfzG3savXf7HVQzdpttvEByfrAgYGnt5lbUcxSQouA1Tb47z1QPfSpoZ2Em-9dlXEDe5aRcMmq62BqUyFOg"
   },
   "triggers": {
     "crons": [
