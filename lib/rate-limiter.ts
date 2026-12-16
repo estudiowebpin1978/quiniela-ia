@@ -76,7 +76,18 @@ export async function checkRateLimit(
   identifier: string,
   options: RateLimitOptions = { max: 20, windowMs: 300000 }
 ): Promise<RateLimitResult> {
-  const supabase = getSupabaseAdmin()
+  // getSupabaseAdmin() LANZA si faltan las env (no devuelve null): sin este
+  // try la excepción escapaba de checkRateLimit y tumbaba el endpoint que la
+  // llamara (p.ej. /api/login → 500 vacío) en vez de usar el fallback.
+  let supabase: ReturnType<typeof getSupabaseAdmin> | null = null
+  try {
+    supabase = getSupabaseAdmin()
+  } catch (e) {
+    logger.warn("[RateLimit] Supabase admin no disponible, usando fallback local", {
+      error: e instanceof Error ? e.message : String(e),
+    })
+    supabase = null
+  }
   if (!supabase) {
     // Supabase unavailable — use local memory fallback
     return checkLocalFallback(identifier, options)
