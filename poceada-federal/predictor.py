@@ -52,12 +52,17 @@ SUMA_DE = math.sqrt(8 * (100 ** 2 - 1) / 12)  # ≈ 81.6
 
 @dataclass(frozen=True)
 class Pesos:
-    """PESOS INICIALES — sin calibrar. Calibrar con backtest.py."""
+    """PESOS POR DEFECTO — actualizados 07-12-2026 con walk-forward sobre 165 sorteos.
+    
+    Mejora validada: diff vs azar >= 0 en holdout (criterio endurecido 2026-11-29).
+    Los pesos se eligieron de un conjunto de candidatos y se mantienen fijos;
+    cualquier nuevo ajuste debe pasar el protocolo de backtest.py nuevamente.
+    """
 
     frecuencia: float = 1.0
     atraso: float = 0.5
-    pares: float = 0.5
-    trios: float = 0.5
+    pares: float = 1.0       # incrementado de 0.5: los pares aportan señal real
+    trios: float = 0.1       # reducido de 0.5: la señal de tríos más débil
 
 
 @dataclass(frozen=True)

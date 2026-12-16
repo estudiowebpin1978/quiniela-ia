@@ -26,7 +26,8 @@
     "mode": "smart"
   },
   "vars": {
-    "POCEADA_AUTOSYNC": "0"
+    "POCEADA_AUTOSYNC": "1",
+    "QUINIELA_AUTOSYNC": "1"
   },
   "triggers": {
     "crons": [
