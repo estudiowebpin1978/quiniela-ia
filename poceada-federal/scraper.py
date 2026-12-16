@@ -39,6 +39,12 @@ HECHOS CLAVE (corregen el spec original):
      retardo respecto de apps.*, por eso sólo se usa cuando la principal
      no responde, validando el PDF entero (concurso + fecha + hora +
      20 números únicos).
+   6. HOSTS (2026-12-16): `https://apps.loteriasantafe.gov.ar` (443, sin
+      puerto) responde desde esta red y es el mismo iframe que publica la
+      página institucional `www.loteriasantafe.gov.ar/poceada-federal-2/`;
+      :8443 y :8078 estaban con timeout. `obtener_pagina` prueba todas
+      las bases en orden y, si ninguna responde, descubre la URL vigente
+      en la página institucional antes de rendirse.
 
 Nada de esto inventa datos: si algo no cuadra se lanza `ErrorFuente` y el
 sorteo NO se guarda.
@@ -49,6 +55,7 @@ from __future__ import annotations
 import re
 import time
 import unicodedata
+from urllib.parse import urlsplit
 from dataclasses import dataclass
 from datetime import date
 
@@ -58,9 +65,23 @@ from pypdf import PdfReader
 
 # ─── Constantes de la fuente ────────────────────────────────────────────────
 
-URL_BASE = "http://apps.loteriasantafe.gov.ar:8078"
+# Orden de intento (verificado 2026-12-16): el https SIN puerto (443) es el
+# mismo iframe que publica la página institucional (URL_INSTITUCIONAL) y
+# respondió desde esta red, mientras que :8443 y :8078 estaban con timeout
+# (los puertos viejos están filtrados; el servicio sigue igual). Se prueban
+# en orden y con el mismo formulario JSF, así que da igual cuál responda.
 RUTA_EXTRACTO = "/Extractos/paginas/mostrarPoceadaFederal.xhtml"
+BASES_CANDIDATAS = (
+    "https://apps.loteriasantafe.gov.ar",
+    "https://apps.loteriasantafe.gov.ar:8443",
+    "http://apps.loteriasantafe.gov.ar:8078",
+)
+URL_BASE = BASES_CANDIDATAS[0]
 URL_CONSULTA = f"{URL_BASE}{RUTA_EXTRACTO}?display=0"
+
+# Página institucional del mismo ente: embebe el iframe del extracto y
+# sirve para descubrir la URL vigente si todas las bases fallan.
+URL_INSTITUCIONAL = "https://www.loteriasantafe.gov.ar/poceada-federal-2/"
 
 # Respaldo: extracto oficial publicado como PDF estático en el sitio
 # institucional (mismo ente). Ese host responde desde CI; apps.* no.
@@ -263,9 +284,63 @@ def parsear_pagina(html: str) -> Pagina:
     )
 
 
+def _usar_base(base: str) -> None:
+    """Fija la base activa del extracto (se mantiene para toda la sesión)."""
+    global URL_BASE, URL_CONSULTA
+    URL_BASE = base
+    URL_CONSULTA = f"{base}{RUTA_EXTRACTO}?display=0"
+
+
+def descubrir_url_extracto() -> str | None:
+    """Último recurso: la URL vigente del iframe en la página institucional.
+
+    La página `URL_INSTITUCIONAL` (mismo ente) embebe el extracto con un
+    <iframe>: si las bases conocidas no responden, ahí se busca la URL
+    actual por si el ente movió el módulo. Devuelve `None` si tampoco se
+    puede (la llamada siguiente seguirá el camino normal de `ErrorFuente`).
+    """
+    try:
+        r = nueva_sesion().get(URL_INSTITUCIONAL, timeout=30)
+    except requests.RequestException:
+        return None
+    if not r.ok:
+        return None
+    m = re.search(
+        r'<iframe[^>]+src="([^"]*mostrarPoceadaFederal[^"]*)"',
+        _decodificar(r.content),
+    )
+    return m.group(1) if m else None
+
+
 def obtener_pagina(sesion: requests.Session) -> Pagina:
-    r = _pedir(sesion, URL_CONSULTA)
-    return parsear_pagina(_decodificar(r.content))
+    """Trae la página del extracto probando cada host oficial conocido.
+
+    Si ninguna base responde, intenta descubrir la URL vigente en la
+    página institucional. Toda la falla sale como `ErrorFuente` (nunca
+    como `requests.*`), que es lo que el llamador espera.
+    """
+    ultimo: ErrorFuente | None = None
+    for base in BASES_CANDIDATAS:
+        _usar_base(base)
+        try:
+            # intentos=2 y timeout corto: el objetivo es pasar rápido al
+            # siguiente host si éste está filtrado (timeout de red).
+            r = _pedir(sesion, URL_CONSULTA, intentos=2, tiempo_limite=30)
+            return parsear_pagina(_decodificar(r.content))
+        except ErrorFuente as exc:
+            ultimo = exc
+
+    url = descubrir_url_extracto()
+    if url:
+        partes = urlsplit(url)
+        _usar_base(f"{partes.scheme}://{partes.netloc}")
+        try:
+            r = _pedir(sesion, url, intentos=2, tiempo_limite=30)
+            return parsear_pagina(_decodificar(r.content))
+        except ErrorFuente as exc:
+            ultimo = exc
+
+    raise ultimo if ultimo else ErrorFuente("sin respuesta del extracto oficial")
 
 
 def post_formulario(sesion: requests.Session, pagina: Pagina, mes: str,
