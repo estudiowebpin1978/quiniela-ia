@@ -218,6 +218,9 @@ export async function GET(req: NextRequest) {
       .select("turno, id, date, numbers, created_at")
       .in("game_id", [GAME_ID])
       .order("date", { ascending: false })
+      // Auditoría sobre los últimos 500 sorteos (agregados por turno): evita
+      // bajar la tabla completa; el orden date desc garantiza los más recientes.
+      .limit(500)
     if (drawsErr) throw new Error(drawsErr.message)
 
     const drawStats: Record<string, {
@@ -476,6 +479,9 @@ export async function GET(req: NextRequest) {
     const { data: wfStats } = await supabase
       .from("walkforward_results")
       .select("turno, engine_name, is_hit, is_near_miss")
+      // Muestra acotada para el chequeo de salud (basta con verificar que hay
+      // datos y agrupar por turno): evita bajar la tabla completa.
+      .limit(100)
 
     const wfByTurno: Record<string, { total: number; hits: number; nearMisses: number; engines: string[] }> = {}
 
@@ -527,6 +533,9 @@ export async function GET(req: NextRequest) {
     const { data: configRows } = await supabase
       .from("engine_config")
       .select("engine_version, turno, pattern_penalty_enabled")
+      // Muestra acotada: la tabla es pequeña (versiones × turnos) y el chequeo
+      // sólo necesita listar versiones; se protege igual de bajadas completas.
+      .limit(100)
 
     const engines = new Set((configRows || []).map((r) => r.engine_version))
     const patternDisabled = (configRows || []).every((r) => r.pattern_penalty_enabled === false)

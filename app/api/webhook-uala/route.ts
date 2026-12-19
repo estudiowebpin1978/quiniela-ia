@@ -298,7 +298,13 @@ export async function POST(req: NextRequest) {
   }
 
   // ── 6. Determine user from external_reference ────────────────────────
-  const userId = verification.externalReference || body.external_reference || null
+  // SOLO el valor devuelto por la API de Ualá (verificación server-side,
+  // paso 5). Antes había un fallback a `body.external_reference` (payload
+  // del cliente): cualquiera podía adjuntar el id de una orden ajena
+  // aprobada y atribuirse su pago. Con el fallback eliminado, la
+  // atribución siempre viene de Ualá; si la API no lo devuelve, se
+  // notifica al admin para activación manual (nunca se confía en el body).
+  const userId = verification.externalReference || null
   if (!userId) {
     logger.warn("[webhook-uala] No external_reference")
     await notifyAdmins(

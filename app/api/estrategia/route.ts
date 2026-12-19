@@ -47,6 +47,9 @@ export async function GET(req: NextRequest) {
       aviso_legal:
         "Análisis estadístico con fines informativos. La lotería es un evento aleatorio e independiente. " +
         "El valor esperado de casi todas las apuestas es negativo (borde de la casa). No se garantiza ningún resultado. Jugar con responsabilidad.",
+    }, {
+      // Cálculo puro local (sin DB): cache en edge
+      headers: { "Cache-Control": "public, s-maxage=600, stale-while-revalidate=1800" },
     })
   } catch (e) {
     logger.error("[estrategia] error calculando EV", { error: String(e) })

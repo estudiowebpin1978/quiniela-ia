@@ -12,12 +12,17 @@ export async function GET(req: NextRequest) {
     if (turno) {
       const { data, error } = await supabase.rpc("get_analisis_frecuencia", { p_turno: turno })
       if (error) throw error
-      return NextResponse.json({ turno, ...data })
+      return NextResponse.json({ turno, ...data }, {
+        // Lectura pública barata → cache en edge
+        headers: { "Cache-Control": "public, s-maxage=300, stale-while-revalidate=900" },
+      })
     }
 
     const { data, error } = await supabase.rpc("get_analisis_global")
     if (error) throw error
-    return NextResponse.json(data)
+    return NextResponse.json(data, {
+      headers: { "Cache-Control": "public, s-maxage=300, stale-while-revalidate=900" },
+    })
 
   } catch (e: unknown) {
     const err = e as { message?: string }

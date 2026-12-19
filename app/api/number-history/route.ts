@@ -29,7 +29,10 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "No data" }, { status: 404 })
     }
 
-    return NextResponse.json(data)
+    return NextResponse.json(data, {
+      // Histórico por número: cambia poco → cache larga en edge
+      headers: { "Cache-Control": "public, s-maxage=3600, stale-while-revalidate=86400" },
+    })
   } catch (e: unknown) {
     const err = e as { message?: string }
     return NextResponse.json({ error: err.message || "Error" }, { status: 500 })

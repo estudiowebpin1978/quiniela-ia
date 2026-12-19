@@ -35,11 +35,11 @@ export async function GET(req: NextRequest) {
         headers: { "apikey": SK, "Authorization": `Bearer ${SK}` },
       }
     );
-    if (!res.ok) return NextResponse.json({ found: false, fecha, turno });
+    if (!res.ok) return NextResponse.json({ found: false, fecha, turno }, { headers: { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" } });
     const rows = await readJsonArray<{ date?: string; turno?: string; numbers?: number[] }>(res);
 
     if (!rows?.[0]) {
-      return NextResponse.json({ found: false, fecha, turno });
+      return NextResponse.json({ found: false, fecha, turno }, { headers: { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" } });
     }
 
     const draw = rows[0];
@@ -51,6 +51,9 @@ export async function GET(req: NextRequest) {
       turno: draw.turno,
       numbers: draw.numbers,
       numeros,
+    }, {
+      // Lectura pública barata → cache en edge
+      headers: { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" },
     });
   } catch (e) {
     return NextResponse.json({ error: String(e) }, { status: 500 });

@@ -17,7 +17,11 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url)
   const turno = searchParams.get("turno") || "all"
-  const days = Number(searchParams.get("days")) || 30
+  // Clamp del parámetro de usuario: 1..90 días, default 30 (evita ventanas gigantes)
+  const rawDays = Number(searchParams.get("days"))
+  const days = Number.isFinite(rawDays) && rawDays > 0
+    ? Math.min(90, Math.max(1, Math.floor(rawDays)))
+    : 30
 
   const supabase = getSupabaseAdmin()
 
@@ -40,6 +44,9 @@ export async function GET(req: NextRequest) {
       .eq("engine_version" as never, "omega_v6" as never)
       .gte("prediction_date" as never, cutoffDate as never)
       .order("prediction_date" as never, { ascending: false } as never)
+      // Topo 1000: days ya está clampado a 90 → máx. 90 días × 5 turnos = 450
+      // filas esperadas; 1000 deja margen sin bajar tablas completas.
+      .limit(1000)
 
     // ── Get prediction results (hits) ──────────────────────────
     const { data: results } = await supabase
@@ -48,6 +55,8 @@ export async function GET(req: NextRequest) {
       .eq("engine_version" as never, "omega_v6" as never)
       .gte("prediction_date" as never, cutoffDate as never)
       .order("prediction_date" as never, { ascending: false } as never)
+      // Mismo topo que arriba (1000) por la misma razón: days ≤ 90.
+      .limit(1000)
 
     // ── Build per-turno stats ──────────────────────────────────
     const turnos = turno === "all"

@@ -27,9 +27,24 @@ interface FactorPerformance {
   trend: "up" | "down" | "stable"
 }
 
+/**
+ * Calibración del modelo (Brier / % de calibración).
+ *
+ * ORIGEN (verificado 2026-12-19): para calcular un Brier honesto hace falta
+ * una probabilidad prevista POR FILA. En los datos reales no existe:
+ *   - `prediction_history` no tiene columna `confidence`;
+ *   - `user_predictions.confidence` está NULL en los últimos 30 días (n=0);
+ *   - `engine_predictions.confidence` es el valor constante 87 (0-100).
+ * Antes se leía `row.confidence` (siempre `undefined` → p=0), así que el
+ * "Brier" publicado era en realidad la fracción de filas con acierto y el
+ * `calibration_pct` quedaba ~0: una métrica que no medía nada.
+ * Hasta que exista una probabilidad real por fila se publica `null` (nunca
+ * se inventa un número). El baseline honesto de "¿supera al azar?" vive en
+ * `validacion` (lib/verificacion/vs-azar.ts), que sí usa muestra real.
+ */
 interface CalibrationMetric {
   brier_score: number | null
-  calibration_pct: number
+  calibration_pct: number | null
   sample_size: number
 }
 
@@ -244,29 +259,21 @@ export async function GET() {
       if (recentHits.length >= 10) break
     }
 
-    // 6. Algorithm confidence + Brier score (calibración del modelo)
+    // 6. Algorithm confidence + calibración
+    //
+    // `algorithmConfidence` es un índice de presentación derivado de la tasa
+    // de aciertos observada (no es una probabilidad del modelo).
+    // La calibración (Brier) queda en null: no hay probabilidad prevista por
+    // fila en la BD → calcularla sería inventar el número (ver CalibrationMetric).
     const totalPreds = rows.length
     const totalHits = totalHits2 + totalHits3 + totalHits4
     const algorithmConfidence = totalPreds > 0
       ? Math.min(95, Math.round(50 + (totalHits / totalPreds) * 45))
       : 50
 
-    // Brier Score: mean squared error between predicted probability and actual outcome (0/1)
-    // Lower is better calibrated. Brier = avg((p - outcome)^2) where p in [0,1], outcome in {0,1}
-    // We use confidence (0-1) as predicted probability and (total_aciertos > 0) as outcome
-    let brierSum = 0
-    let brierCount = 0
-    for (const row of rows) {
-      const p = Number((row as Record<string, unknown>).confidence) || 0 // predicted probability 0-1
-      const outcome = (row.total_aciertos || 0) > 0 ? 1 : 0
-      if (Number.isFinite(p) && p >= 0 && p <= 1) {
-        brierSum += (p - outcome) ** 2
-        brierCount++
-      }
-    }
-    const brierScore: number | null = brierCount > 0 ? brierSum / brierCount : null
-    // Calibration %: Brier of 0 = perfect calibration, higher = worse
-    const calibrationPct = brierCount > 0 ? Math.max(0, Math.round(100 - ((brierScore ?? 0) * 400))) : 0
+    const brierScore: number | null = null
+    const calibrationPct: number | null = null
+    const brierCount = 0
 
     const response: RendimientoResponse = {
       ok: true,

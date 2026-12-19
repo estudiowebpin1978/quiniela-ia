@@ -12,7 +12,11 @@ export async function GET(req: NextRequest) {
   const turnoRaw = searchParams.get("turno") || "Primera"
   const turno = TURNOS.includes(turnoRaw) ? turnoRaw : "Primera"
   const juegoId = GAME_ID
-  const limite = Number(searchParams.get("limite")) || 200
+  // Clamp del parámetro de usuario: 1..100 sorteos, default 20 (evita bajadas gigantes)
+  const rawLimite = Number(searchParams.get("limite"))
+  const limite = Number.isFinite(rawLimite) && rawLimite > 0
+    ? Math.min(100, Math.max(1, Math.floor(rawLimite)))
+    : 20
 
   try {
     const supabase = getSupabaseAdmin()
@@ -29,7 +33,10 @@ export async function GET(req: NextRequest) {
     const totalSorteos = sorteos.length
 
     if (totalSorteos === 0) {
-      return NextResponse.json({ ok: true, turno, totalSorteosAnalizados: 0, posiciones: [], aviso: "Sin datos suficientes" })
+      return NextResponse.json(
+        { ok: true, turno, totalSorteosAnalizados: 0, posiciones: [], aviso: "Sin datos suficientes" },
+        { headers: { "Cache-Control": "public, s-maxage=300, stale-while-revalidate=900" } }
+      )
     }
 
     const posiciones = []
@@ -63,7 +70,10 @@ export async function GET(req: NextRequest) {
       posiciones.push({ posicion: pos, frecuente, atrasado, totalSorteos })
     }
 
-    return NextResponse.json({ ok: true, turno, juego: "Quiniela Nacional", totalSorteosAnalizados: totalSorteos, posiciones, aviso: "Análisis estadístico por posición. No garantiza acierto." })
+    return NextResponse.json(
+      { ok: true, turno, juego: "Quiniela Nacional", totalSorteosAnalizados: totalSorteos, posiciones, aviso: "Análisis estadístico por posición. No garantiza acierto." },
+      { headers: { "Cache-Control": "public, s-maxage=300, stale-while-revalidate=900" } }
+    )
   } catch (e: any) {
     logger.error("[analisis-posicion] error", { error: String(e), turno })
     return NextResponse.json({ ok: false, error: "Error interno" }, { status: 500 })

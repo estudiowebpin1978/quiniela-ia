@@ -176,24 +176,13 @@ export async function GET(req: NextRequest) {
     const requestedDate = searchParams.get("date")
     const targetDate = (requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate)) ? requestedDate : todayBsAs
 
-    // Sincronizar antes de cualquier caché para todos los usuarios, también
-    // invitados. Recuperar además huecos recientes para no dejar un día perdido
-    // (p. ej. un cron que falló anoche) fuera del historial usado por el motor.
-    const appOrigin = req.nextUrl.origin
-    const refresh = await refrescarTurnoOnDemand(turnoCanonical, targetDate, appOrigin)
-    if (refresh.status === "error") {
-      logger.warn("[predictions] on-demand refresh incomplete", { detail: refresh.detail, turno: turnoCanonical })
-    }
-    if (targetDate === todayBsAs) {
-      const history = await rellenarHistoricoDeTurno(turnoCanonical, 4, appOrigin)
-      if (history.errores > 0 || history.saved > 0) {
-        logger.info("[predictions] recent history catch-up", {
-          turno: turnoCanonical,
-          saved: history.saved,
-          errors: history.errores,
-        })
-      }
-    }
+    // ── Refresco on-demand de datos oficiales ──
+    // Se ejecuta DESPUÉS de las cachés mem/Redis (antes estaba acá, antes de
+    // leer caché): cada request —incluso un MEM-HIT de 60 s— pagaba ≥5
+    // consultas secuenciales y podía disparar scraping LOTBA, anulando la
+    // caché. Ahora sólo corre cuando vamos a tocar la BD (DB-HIT o cálculo),
+    // es decir, antes de predecir/ servir datos de BD, como corresponde.
+    // El orden de trabajo no cambia: refrescar → leer → calcular.
 
     // ── Cache invalidation (admin-only) ──
     if (searchParams.get("invalidate") === "1") {
@@ -228,6 +217,25 @@ export async function GET(req: NextRequest) {
         })
       }
     } catch { /* Redis unavailable — fall through to Supabase */ }
+
+    // Refresco oficial antes de leer/calculair desde la BD (ver comentario arriba).
+    const appOrigin = req.nextUrl.origin
+    const refresh = await refrescarTurnoOnDemand(turnoCanonical, targetDate, appOrigin)
+    if (refresh.status === "error") {
+      logger.warn("[predictions] on-demand refresh incomplete", { detail: refresh.detail, turno: turnoCanonical })
+    }
+    if (targetDate === todayBsAs) {
+      // Recuperar además huecos recientes para no dejar un día perdido
+      // (p. ej. un cron que falló anoche) fuera del historial del motor.
+      const history = await rellenarHistoricoDeTurno(turnoCanonical, 4, appOrigin)
+      if (history.errores > 0 || history.saved > 0) {
+        logger.info("[predictions] recent history catch-up", {
+          turno: turnoCanonical,
+          saved: history.saved,
+          errors: history.errores,
+        })
+      }
+    }
 
     // ── Heatmap de frecuencias (00-99) — fuente: draws oficiales (últimos ≤400) ──
     let heatmap: HeatmapItem[] = []
@@ -391,7 +399,15 @@ export async function GET(req: NextRequest) {
           } catch { /* best-effort Redis write */ }
 
           // ── AUTO-SAVE: guardar predicción del usuario para verificación posterior ──
-          if (userTier.userId) {
+          // Corregido 2026-12-19: los campos `motor_version`/`confianza` NO
+          // existen en `user_predictions` (las columnas reales son
+          // `engine_version`/`confidence`), así que este insert fallaba con
+          // 42703 en CADA request y la predicción nunca se guardaba. Ahora se
+          // usa la columna correcta + upsert sobre la clave única
+          // (user_id, date, turno): repetir el GET ya no acumula errores
+          // 23505, y se respeta el cupo free (el insert con service_role
+          // salta el trigger de cupo, por eso se chequea acá).
+          if (userTier.userId && userTier.canSavePrediction) {
             try {
               const numerosGuardar = numeros.map((n) => n.numero)
               const predGuardar = {
@@ -400,12 +416,12 @@ export async function GET(req: NextRequest) {
                 turno: turnoCanonical,
                 numeros: numerosGuardar,
                 status: "PENDING",
-                motor_version: cached.engine_version || "omega_v6",
-                confianza: cached.confidence || 0,
+                engine_version: cached.engine_version || "omega_v6",
+                confidence: typeof cached.confidence === "number" ? cached.confidence : null,
               }
               const { error: insertErr } = await supabaseAdmin
                 .from("user_predictions")
-                .insert([predGuardar])
+                .upsert([predGuardar], { onConflict: "user_id,date,turno", ignoreDuplicates: false })
               if (insertErr) {
                 logger.warn("[predictions] auto-save user_prediction failed", { error: insertErr.message, turno: turnoCanonical })
               }
@@ -508,7 +524,9 @@ export async function GET(req: NextRequest) {
           }
 
           // ── AUTO-SAVE: guardar predicción del usuario (LIVE-V6 camino) ──
-          if (userTier.userId) {
+          // Mismo fix que el camino cacheado: columnas reales
+          // (`engine_version`/`confidence`), upsert idempotente y cupo free.
+          if (userTier.userId && userTier.canSavePrediction) {
             try {
               const numerosGuardar = numeros.map((n) => n.numero)
               const predGuardar = {
@@ -517,12 +535,12 @@ export async function GET(req: NextRequest) {
                 turno: turnoCanonical,
                 numeros: numerosGuardar,
                 status: "PENDING",
-                motor_version: "omega_v6_live",
-                confianza: 0,
+                engine_version: "omega_v6_live",
+                confidence: null,
               }
               const { error: insertErr } = await supabaseAdmin
                 .from("user_predictions")
-                .insert([predGuardar])
+                .upsert([predGuardar], { onConflict: "user_id,date,turno", ignoreDuplicates: false })
               if (insertErr) {
                 logger.warn("[predictions LIVE-V6] auto-save user_prediction failed", { error: insertErr.message, turno: turnoCanonical })
               }

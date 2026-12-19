@@ -56,7 +56,7 @@ export async function GET(req:NextRequest){
       return NextResponse.json({
         found:false,
         message:`Aún no hay resultado para ${turno} del ${date}`
-      })
+      },{headers:{"Cache-Control":"public, s-maxage=60, stale-while-revalidate=300"}})
     }
 
     // Validar que los números sean válidos
@@ -69,7 +69,7 @@ export async function GET(req:NextRequest){
       date,
       turno,
       total:validNumbers.length
-    })
+    },{headers:{"Cache-Control":"public, s-maxage=60, stale-while-revalidate=300"}})
 
   }catch(e: unknown){
     const err = e instanceof Error ? e : null

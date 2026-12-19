@@ -36,8 +36,10 @@ async function getAchievements(userId: string) {
 }
 
 async function getTurnosUsed(userId: string) {
+  // limit=500: sólo se usan los turnos distintos (5 turnos × sufijos), no hace
+  // falta bajar el historial completo de predicciones del usuario.
   const res = await fetch(
-    `${SB_URL}/rest/v1/user_predictions?user_id=eq.${userId}&select=turno`,
+    `${SB_URL}/rest/v1/user_predictions?user_id=eq.${userId}&select=turno&limit=500`,
     { headers: { "apikey": SB_KEY, "Authorization": `Bearer ${SB_KEY}` } }
   )
   if (!res.ok) return new Set<string>()

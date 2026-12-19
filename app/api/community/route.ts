@@ -33,12 +33,12 @@ export async function GET(req: NextRequest) {
   const today = new Date().toISOString().split("T")[0]
 
   try {
-    if (!SB_URL || !SB_KEY) return NextResponse.json({ trends: [], totalToday: 0 });
+    if (!SB_URL || !SB_KEY) return NextResponse.json({ trends: [], totalToday: 0 }, { headers: { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" } });
     const res = await fetch(
       `${SB_URL}/rest/v1/community_trends?date=eq.${today}&select=*&order=turno`,
       { headers: sbHeaders(), next: { revalidate: 60 } }
     )
-    if (!res.ok) return NextResponse.json({ trends: [], totalToday: 0 })
+    if (!res.ok) return NextResponse.json({ trends: [], totalToday: 0 }, { headers: { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" } })
     const rows = await readJsonArray<CommunityRow>(res)
 
     const totalToday = rows.reduce((sum, r) => sum + (r.analysis_count || 0), 0)
@@ -51,9 +51,12 @@ export async function GET(req: NextRequest) {
         analysis_count: r.analysis_count || 0,
       })),
       totalToday,
+    }, {
+      // Sólo el GET (público): trends del día, cache corta en edge
+      headers: { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" },
     })
   } catch {
-    return NextResponse.json({ trends: [], totalToday: 0 })
+    return NextResponse.json({ trends: [], totalToday: 0 }, { headers: { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" } })
   }
 }
 

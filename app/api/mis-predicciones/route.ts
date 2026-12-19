@@ -30,7 +30,13 @@ export async function GET(req: NextRequest) {
       .order("created_at", { ascending: false })
       .limit(50)
 
-    if (predErr || !predictions?.length) {
+    if (predErr) {
+      // Antes: cualquier error de la query devolvía 200 con lista vacía
+      // (el cliente no podía distinguir "sin predicciones" de "BD caída").
+      logger.error("mis-predicciones: query failed", { error: predErr.message })
+      return NextResponse.json({ error: "No se pudieron cargar tus predicciones" }, { status: 502 })
+    }
+    if (!predictions?.length) {
       return NextResponse.json({ predictions: [], tier })
     }
 
@@ -49,23 +55,30 @@ export async function GET(req: NextRequest) {
           const t = (p.turno || "").trim()
           if (d && t) verifyKeys.add(`${d}|${t}`)
         }
+
+        // Una sola query de draws para TODAS las claves (antes era 1 query
+        // por clave → N+1 secuencial en el GET). Se piden sólo las columnas
+        // necesarias y se filtran en memoria por (date, turno).
+        const fechas = [...new Set([...verifyKeys].map((k) => k.split("|")[0]))]
+        const { data: drawsDisponibles, error: drawsErr } = await supabase
+          .from("draws")
+          .select("date,turno")
+          .in("date", fechas)
+          .in("jurisdiccion", JURIS_LOTBA)
+          .limit(200)
+        const haySorteo = new Set<string>()
+        if (!drawsErr && Array.isArray(drawsDisponibles)) {
+          for (const d of drawsDisponibles) haySorteo.add(`${d.date}|${d.turno}`)
+        }
+
         for (const key of verifyKeys) {
+          if (!haySorteo.has(key)) continue
           const [vDate, vTurno] = key.split("|")
-          // Only verify if draw exists
-          const { data: drawCheck } = await supabase
-            .from("draws")
-            .select("id")
-            .eq("date", vDate)
-            .eq("turno", vTurno)
-            .in("jurisdiccion", jurisParaTurno(vTurno))
-            .limit(1)
-          if (drawCheck && drawCheck.length > 0) {
-            try {
-              await supabase.schema("api").rpc("verify_predictions_for_draw" as never, {
-                p_date: vDate, p_turno: vTurno,
-              } as never)
-            } catch { /* non-fatal */ }
-          }
+          try {
+            await supabase.schema("api").rpc("verify_predictions_for_draw" as never, {
+              p_date: vDate, p_turno: vTurno,
+            } as never)
+          } catch { /* non-fatal */ }
         }
         // Re-fetch predictions after inline verification
         const { data: refreshed } = await supabase

@@ -12,6 +12,9 @@ export async function GET(_req: NextRequest) {
 
     return NextResponse.json(data || {
       totalSorteos: 0, pct: "--", racha: 0, mensaje: "Sin datos", ultimosDias: []
+    }, {
+      // Lectura pública barata → cache en edge
+      headers: { "Cache-Control": "public, s-maxage=300, stale-while-revalidate=900" },
     })
   } catch (e: unknown) {
     const err = e as { message?: string }

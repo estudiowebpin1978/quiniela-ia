@@ -25,6 +25,7 @@ interface ScheduledController {
 interface WorkerEnvironment {
   CRON_SECRET?: string
   APP_URL?: string
+  NEXT_PUBLIC_BASE_URL?: string
 }
 
 interface WorkerContext {
@@ -46,9 +47,18 @@ const worker = {
       const path = CRON_PATHS[controller.cron]
       if (!path) throw new Error(`Unsupported cron schedule: ${controller.cron}`)
       if (!env.CRON_SECRET) throw new Error("CRON_SECRET is not configured for the scheduled Worker")
-      if (!env.APP_URL) throw new Error("APP_URL is not configured for the scheduled Worker")
 
-      const appUrl = new URL(env.APP_URL)
+      // ORIGEN: APP_URL es una var runtime que vivía sólo en el dashboard.
+      // `wrangler deploy` borra las vars no declaradas en wrangler.jsonc, y
+      // con ella scheduled() empezó a lanzar → los 4 crons dejaron de
+      // ejecutarse en silencio (verificado 2026-12-19: scrape_runs sin filas
+      // desde el 16/12 y sorteos del día sin cargar). Ahora se declara en
+      // wrangler.jsonc y, si aun así falta, se cae al origen público ya
+      // declarado (NEXT_PUBLIC_BASE_URL, mismo valor) antes de rendirse.
+      const origen = env.APP_URL || env.NEXT_PUBLIC_BASE_URL
+      if (!origen) throw new Error("APP_URL/NEXT_PUBLIC_BASE_URL is not configured for the scheduled Worker")
+
+      const appUrl = new URL(origen)
       if (appUrl.protocol !== "https:" || appUrl.pathname !== "/" || appUrl.search || appUrl.hash) {
         throw new Error("APP_URL must be an HTTPS origin")
       }

@@ -33,10 +33,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Faltan campos requeridos" }, { status: 400 })
     }
 
-    await supabase.from("push_subscriptions").upsert(
+    const { error: upsertErr } = await supabase.from("push_subscriptions").upsert(
       { endpoint, p256dh, auth, user_id: userId },
       { onConflict: "endpoint" }
     )
+    // Antes se devolvía ok:true aunque el upsert fallara (swallow) y el
+    // cliente creía que la suscripción quedó guardada.
+    if (upsertErr) {
+      return NextResponse.json({ error: "Error al guardar suscripcion" }, { status: 500 })
+    }
     return NextResponse.json({ ok: true })
   } catch {
     return NextResponse.json({ error: "Error al guardar suscripcion" }, { status: 500 })

@@ -12,6 +12,7 @@ interface CronController {
 interface WorkerEnvironment {
   CRON_SECRET?: string
   APP_URL?: string
+  NEXT_PUBLIC_BASE_URL?: string
 }
 
 interface WorkerContext {
@@ -35,14 +36,19 @@ const worker = {
 
       if (!paths) throw new Error(`Unsupported cron schedule: ${controller.cron}`)
       if (!env.CRON_SECRET) throw new Error("CRON_SECRET is not configured for the scheduled Worker")
-      if (!env.APP_URL) throw new Error("APP_URL is not configured for the scheduled Worker")
+
+      // ORIGEN: APP_URL puede no existir si un deploy la borró del dashboard
+      // (mismo fix que worker.ts) — se cae al origen público declarado antes
+      // de rendirse, para no matar los 4 crons en silencio.
+      const origen = env.APP_URL || env.NEXT_PUBLIC_BASE_URL
+      if (!origen) throw new Error("APP_URL/NEXT_PUBLIC_BASE_URL is not configured for the scheduled Worker")
+
+      const appUrl = new URL(origen)
+      if (appUrl.protocol !== "https:" || appUrl.pathname !== "/" || appUrl.search || appUrl.hash) {
+        throw new Error("APP_URL must be an HTTPS origin")
+      }
 
       for (const path of paths) {
-        const appUrl = new URL(env.APP_URL)
-        if (appUrl.protocol !== "https:" || appUrl.pathname !== "/" || appUrl.search || appUrl.hash) {
-          throw new Error("APP_URL must be an HTTPS origin")
-        }
-
         const response = await fetch(new Request(new URL(path, appUrl), {
           headers: { Authorization: `Bearer ${env.CRON_SECRET}` },
         }))

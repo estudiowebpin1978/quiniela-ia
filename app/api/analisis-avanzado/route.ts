@@ -11,14 +11,16 @@ function pad(n: number, l = 2): string {
 }
 
 export async function GET(req: NextRequest) {
-  // Cómputo pesado (análisis completo sobre hasta 10.000 sorteos) → exige
+  // Cómputo pesado (análisis completo sobre hasta 2.000 sorteos) → exige
   // CRON_SECRET o JWT de admin. Sin callers internos: se exige siempre.
   const authResult = await validateCronAuth(req);
   if (!authResult.authorized) return unauthorizedResponse();
 
   const { searchParams } = new URL(req.url);
   const turno = searchParams.get('turno') || 'todos';
-  const dias = parseInt(searchParams.get('dias') || '90');
+  // Clamp del parámetro de usuario: 1..365 días, default 30 (evita NaN y valores extremos)
+  const rawDias = parseInt(searchParams.get('dias') || '30', 10);
+  const dias = Number.isFinite(rawDias) ? Math.min(365, Math.max(1, rawDias)) : 30;
 
   // Validate turno against whitelist to prevent PostgREST injection
   const VALID_TURNOS = ['todos', 'previa', 'primera', 'matutina', 'vespertina', 'nocturna'];
@@ -42,7 +44,9 @@ export async function GET(req: NextRequest) {
   const to = setTimeout(() => ctrl.abort(), 25000);
 
   try {
-    let url = `${SB}/rest/v1/draws?select=date,turno,numbers&order=date.desc&limit=10000`;
+    // Topo de 2000 filas (antes 10000): suficiente para ~5 turnos × 1 año+ de
+    // historial y evita traer tablas completas a Workers en cada llamada.
+    let url = `${SB}/rest/v1/draws?select=date,turno,numbers&order=date.desc&limit=2000`;
     if (turno !== 'todos') {
       url += `&turno=ilike.*${turno}*`;
     }
@@ -59,7 +63,9 @@ export async function GET(req: NextRequest) {
 
     const rows: DrawRow[] = await res.json();
     if (!rows?.length) {
-      return NextResponse.json({ error: 'Sin datos disponibles' }, { status: 200 });
+      // Antes: 200 con { error } (swallow). Ahora 502 + log con mensaje genérico.
+      logger.error('[AnalisisAvanzado] Sin datos disponibles en draws', { turno, dias });
+      return NextResponse.json({ error: 'No se pudo generar el análisis' }, { status: 502 });
     }
 
     const sorteos = rows

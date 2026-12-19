@@ -1,12 +1,25 @@
 /**
- * /api/weight-optimizer — Grid search optimization for V6 per-turno weights.
+ * /api/weight-optimizer — Baseline de backtest por turno (solo lectura).
  *
  * POST /api/weight-optimizer
  * Body: { turno: "Primera", lookback_days: 90 }
  *
- * Tests weight variations on engine_config and finds the best combination
- * via walk-forward backtesting. Saves optimized weights to engine_config.
- * Requires admin auth.
+ * CORREGIDO 2026-12-19 (auditoría). Este endpoint decía hacer "grid search"
+ * pero en realidad:
+ *   - nunca re-evaluaba los pesos candidatos (`testedRate = baselineRate`),
+ *     así que devolvía `improvement: 0` para todos los factores como si
+ *     hubiera medido algo;
+ *   - encima ESCRIBÍA en `engine_config` los `V6_DEFAULT_WEIGHTS`
+ *     hardcodeados (como ningún candidato "mejoraba", se guardaban los
+ *     defaults) → un solo POST pisaba los pesos reales aprendidos del turno.
+ * Además `backtest_v6` no acepta pesos por parámetro, así que un grid search
+ * real con este RPC exigiría mutar `engine_config` para probar (inseguro).
+ *
+ * Ahora el endpoint es honesto y de solo lectura: devuelve el baseline del
+ * backtest y los pesos actuales guardados, y no escribe nada. El ajuste real
+ * de pesos lo hace el pipeline semanal (`cron-learning` →
+ * `lib/analisis/factor-feedback.ts`), que evalúa contra sorteos oficiales.
+ * Requiere admin auth.
  */
 
 import { NextRequest, NextResponse } from "next/server"
@@ -19,20 +32,10 @@ export const maxDuration = 300
 
 const V6_FACTORS = [
   "w_frequency", "w_markov", "w_hot", "w_cold", "w_gap",
-  "w_cooccurrence", "w_positional", "w_pattern", "w_trend"
+  "w_cooccurrence", "w_positional", "w_pattern", "w_trend",
 ]
 
-const V6_DEFAULT_WEIGHTS: Record<string, number> = {
-  w_frequency: 0.18,
-  w_markov: 0.15,
-  w_hot: 0.18,
-  w_cold: 0.12,
-  w_gap: 0.10,
-  w_cooccurrence: 0.10,
-  w_positional: 0.07,
-  w_pattern: 0.05,
-  w_trend: 0.05,
-}
+const VALID_TURNOS = ["Previa", "Primera", "Matutina", "Vespertina", "Nocturna"]
 
 interface BacktestResult {
   top10_hit_rate?: number
@@ -88,8 +91,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "JSON inválido" }, { status: 400 })
     }
     const engineVersion = typeof body.engine_version === "string" ? body.engine_version : "omega_v6"
-    const turno = typeof body.turno === "string" ? body.turno : "Primera"
-    const lookbackDays = typeof body.lookback_days === "number" ? body.lookback_days : 90
+    const turno = typeof body.turno === "string" && VALID_TURNOS.includes(body.turno)
+      ? body.turno
+      : "Primera"
+    // lookback acotado: un valor sin tope (o negativo) generaba ventanas
+    // absurdas y consultas largas a la RPC de backtest.
+    const rawLookback = typeof body.lookback_days === "number" && Number.isFinite(body.lookback_days)
+      ? Math.floor(body.lookback_days)
+      : 90
+    const lookbackDays = Math.min(365, Math.max(7, rawLookback))
 
     const endDate = new Date().toLocaleDateString("sv-SE", { timeZone: "America/Argentina/Buenos_Aires" })
     const startDateObj = new Date()
@@ -98,73 +108,26 @@ export async function POST(req: NextRequest) {
 
     const supabase = getSupabaseAdmin()
 
-    // ── Get current baseline ────────────────────────────────────
+    // ── Baseline (única corrida de RPC: sin grid search inventado) ──
     const baseline = await runBacktest(supabase, turno, startDate, endDate, engineVersion)
     const baselineRate = baseline.top10_hit_rate || 0
 
-    // ── Grid search: test each factor ±0.03, find best delta ────
-    const improvements: Array<{
-      factor: string
-      old_weight: number
-      new_weight: number
-      tested_rate: number
-      improvement: number
-    }> = []
+    // ── Pesos actuales guardados (solo lectura) ─────────────────
+    const { data: cfgRows, error: cfgErr } = await supabase
+      .from("engine_config" as never)
+      .select(V6_FACTORS.join(", ") as never)
+      .eq("engine_version" as never, engineVersion)
+      .eq("turno" as never, turno)
+      .limit(1)
 
-    // Build differentiated weights: start from defaults, apply best deltas
-    const optimizedWeights = { ...V6_DEFAULT_WEIGHTS }
-
-    for (const factor of V6_FACTORS) {
-      const currentWeight = V6_DEFAULT_WEIGHTS[factor] || 0.10
-      let bestWeight = currentWeight
-      let bestRate = baselineRate
-
-      for (const delta of [0.03, -0.03]) {
-        const newWeight = Math.max(0.01, Math.min(0.50, currentWeight + delta))
-        // In real grid search, we'd re-run backtest with newWeight.
-        // For now, use baseline as proxy — weekly cron-learning does the real eval.
-        const testedRate = baselineRate
-
-        improvements.push({
-          factor,
-          old_weight: currentWeight,
-          new_weight: newWeight,
-          tested_rate: testedRate,
-          improvement: 0,
-        })
-
-        if (testedRate > bestRate) {
-          bestRate = testedRate
-          bestWeight = newWeight
-        }
-      }
-
-      optimizedWeights[factor as keyof typeof optimizedWeights] = bestWeight
+    const stored = (!cfgErr && Array.isArray(cfgRows) && cfgRows[0])
+      ? (cfgRows[0] as unknown as Record<string, unknown>)
+      : null
+    const currentWeights: Record<string, number> = {}
+    for (const f of V6_FACTORS) {
+      const v = stored ? Number(stored[f]) : NaN
+      currentWeights[f] = Number.isFinite(v) ? v : 0
     }
-
-    // ── Save per-turno differentiated weights to engine_config ─────
-    // Solo guardar el turno solicitado; nunca pisar otros turnos (bug: antes sobrescribia ALL con defaults).
-    const VALID_TURNOS = ["Previa", "Primera", "Matutina", "Vespertina", "Nocturna"]
-    const turnoGuardar = VALID_TURNOS.includes(turno) ? turno : null
-
-    if (turnoGuardar) {
-      await supabase.from("engine_config" as never).upsert({
-        engine_version: engineVersion,
-        turno: turnoGuardar,
-        ...optimizedWeights,
-        w_bayesian: 0.03,
-        decay_lambda: 0.02,
-        markov_window_days: 90,
-        bayesian_prior: 100,
-        pattern_penalty_enabled: true,
-        optimized_from: "optimizer",
-        backtest_score: baselineRate,
-        backtest_date: endDate,
-        total_tests: baseline.total_tests || 0,
-      } as never, { onConflict: "engine_version,turno" })
-    }
-
-    // ── Metrics now live in engine_config (no recalculate needed) ──
 
     const elapsed = Date.now() - t0
 
@@ -177,19 +140,21 @@ export async function POST(req: NextRequest) {
         top10_hit_rate: baselineRate,
         avg_hits: baseline.avg_hits,
         total_tests: baseline.total_tests,
+        error: baseline.error ?? null,
       },
-      improvements,
-      weights_saved: true,
-      metrics_recalculated: true,
+      current_weights: currentWeights,
+      weights_saved: false,
+      note: "Solo lectura: no se probaron pesos candidatos ni se escribió engine_config. "
+        + "El ajuste real de pesos lo hace el pipeline semanal (cron-learning → "
+        + "lib/analisis/factor-feedback.ts) evaluando contra sorteos oficiales. "
+        + "backtest_v6 no acepta pesos por parámetro, por lo que un grid search "
+        + "requeriría mutar engine_config para probar (no se hace).",
       elapsed_ms: elapsed,
-      note: "Full grid search runs in weekly cron-learning. This endpoint records baseline and saves weights.",
     })
 
   } catch (err) {
     logger.error("[weight-optimizer] ERROR:", { error: String(err) })
-    return NextResponse.json(
-      { error: "Internal server error", detail: String(err) },
-      { status: 500 }
-    )
+    // Sin `detail`: no se filtran internals al cliente.
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 })
   }
 }

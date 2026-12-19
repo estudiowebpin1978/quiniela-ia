@@ -21,11 +21,15 @@ export async function POST(req: NextRequest) {
     }
 
     const supabase = getSupabaseAdmin()
-    await supabase
+    const { error: deleteErr } = await supabase
       .from("push_subscriptions")
       .delete()
       .eq("endpoint", endpoint)
       .eq("user_id", decoded.userId)
+    // Antes se devolvía ok:true aunque el delete fallara (swallow).
+    if (deleteErr) {
+      return NextResponse.json({ error: "Error al eliminar suscripcion" }, { status: 500 })
+    }
     return NextResponse.json({ ok: true })
   } catch {
     return NextResponse.json({ error: "Error al eliminar suscripcion" }, { status: 500 })

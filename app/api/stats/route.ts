@@ -21,7 +21,9 @@ export async function GET(req: NextRequest) {
     if (statsRes.ok) {
       const stats = await readJsonObject<Record<string, unknown>>(statsRes)
       if (typeof stats.total_sorteos === "number") {
-        return NextResponse.json(stats)
+        return NextResponse.json(stats, {
+          headers: { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" },
+        })
       }
     }
 
@@ -30,7 +32,12 @@ export async function GET(req: NextRequest) {
       headers: { "apikey": SK, "Authorization": `Bearer ${SK}` }
     })
     const rows = await readJsonArray<DrawRow>(drawsRes)
-    if (!rows?.length) return NextResponse.json({ totalSorteos: 0, mensaje: "Sin datos" })
+    if (!rows?.length) {
+      return NextResponse.json(
+        { totalSorteos: 0, mensaje: "Sin datos" },
+        { headers: { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" } }
+      )
+    }
 
     const turnos = ["previa", "primera", "matutina", "vespertina", "nocturna"]
     const terminaciones: number[] = []
@@ -80,6 +87,9 @@ export async function GET(req: NextRequest) {
       porTurno,
       ultimaActualizacion: rows[0]?.date || "N/A",
       mensaje: `${rows.length} sorteos · ${dates.size} fechas · ${porTurno[turnos[0]] || 0} previas · ${porTurno[turnos[1]] || 0} primeras · ${porTurno[turnos[2]] || 0} matutinas · ${porTurno[turnos[3]] || 0} vespertinas · ${porTurno[turnos[4]] || 0} nocturnas`
+    }, {
+      // Lectura pública barata → cache en edge
+      headers: { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" },
     })
   } catch (e: unknown) {
     const err = e as { message?: string }
