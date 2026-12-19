@@ -5,6 +5,7 @@
  */
 import { NextRequest, NextResponse } from "next/server"
 import { getSupabaseAdmin } from "@/lib/supabase-client"
+import logger from "@/lib/logger"
 
 export const dynamic = "force-dynamic"
 
@@ -35,6 +36,7 @@ export async function GET(req: NextRequest) {
     })
   } catch (e: unknown) {
     const err = e as { message?: string }
-    return NextResponse.json({ error: err.message || "Error" }, { status: 500 })
+    logger.error("[number-history] query failed", { error: err.message })
+    return NextResponse.json({ error: "No se pudo cargar el historial del número" }, { status: 500 })
   }
 }

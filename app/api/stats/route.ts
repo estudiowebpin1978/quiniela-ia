@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { getSupabaseUrl, getSupabaseKey } from "@/lib/config"
 import type { DrawRow } from "@/lib/api/types"
 import { readJsonArray, readJsonObject } from "@/lib/json-response"
+import logger from "@/lib/logger"
 
 export const dynamic = "force-dynamic"
 
@@ -93,6 +94,8 @@ export async function GET(req: NextRequest) {
     })
   } catch (e: unknown) {
     const err = e as { message?: string }
-    return NextResponse.json({ error: err.message || "Error" }, { status: 500 })
+    // No se filtra `err.message` al cliente (podría exponer internals de BD).
+    logger.error("[stats] query failed", { error: err.message })
+    return NextResponse.json({ error: "No se pudieron calcular las estadísticas" }, { status: 500 })
   }
 }
