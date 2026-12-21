@@ -9,7 +9,7 @@
 
 import { NextRequest, NextResponse } from "next/server"
 import { getSupabaseAdmin } from "@/lib/supabase-client"
-import { validateCronAuth, unauthorizedResponse } from "@/lib/cron/auth"
+import { validateCronAuth, unauthorizedResponse, logCronExecution } from "@/lib/cron/auth"
 import {
   sendWeeklyDigest,
   sendReengagementEmail,
@@ -20,13 +20,35 @@ import logger from "@/lib/logger"
 export const maxDuration = 300
 
 export async function GET(req: NextRequest) {
+  const t0 = Date.now()
   const auth = await validateCronAuth(req)
   if (!auth.authorized) return unauthorizedResponse()
 
+  // Envoltura try/catch global: un throw no capturado queda registrado en
+  // cron_logs (como hace cron-aux) en vez de devolver 500 sin registro.
+  try {
+    return await ejecutarEmails(t0)
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e)
+    logger.error("[cron-emails] falló", { error })
+    logCronExecution("cron-emails", { ok: false, error }, t0)
+    return NextResponse.json({ ok: false, error: "Error al procesar los emails" }, { status: 500 })
+  }
+}
+
+async function ejecutarEmails(t0: number): Promise<NextResponse> {
   const supabase = getSupabaseAdmin()
   const today = new Date()
   const dayOfWeek = today.getDay() // 0=Sun, 1=Mon, ...
   const results: string[] = []
+
+  // Tope de usuarios por invocación: cada usuario hace 3-4 consultas
+  // secuenciales; con 500 usuarios serían ~1500-2000 subrequests y se excedería
+  // el límite de Workers (50-1000). El resto se procesa en las próximas
+  // invocaciones. `procesados`/`total` dejan el techo visible en la respuesta.
+  const MAX_USUARIOS = 50
+  let procesados = 0
+  let totalUsuarios = 0
 
   // ── 1. Weekly digest (Mondays) ──────────────────────────────────────
   if (dayOfWeek === 1) {
@@ -40,8 +62,11 @@ export async function GET(req: NextRequest) {
         .limit(500)
 
       if (activeUsers && activeUsers.length > 0) {
+        const lote = activeUsers.slice(0, MAX_USUARIOS)
+        totalUsuarios += activeUsers.length
+        procesados += lote.length
         let sent = 0
-        for (const user of activeUsers) {
+        for (const user of lote) {
           if (!user.email) continue
 
           // Get user's stats for the week
@@ -83,7 +108,7 @@ export async function GET(req: NextRequest) {
           })
           if (ok) sent++
         }
-        results.push(`weekly_digest: ${sent} sent`)
+        results.push(`weekly_digest: ${sent} sent (lote ${lote.length}/${activeUsers.length})`)
       }
     } catch (e) {
       logger.error("[cron-emails] Weekly digest failed", { error: String(e) })
@@ -104,8 +129,11 @@ export async function GET(req: NextRequest) {
       .gte("last_active_date", fourteenDaysAgo)
 
     if (lapsedUsers && lapsedUsers.length > 0) {
+      const lote = lapsedUsers.slice(0, MAX_USUARIOS)
+      totalUsuarios += lapsedUsers.length
+      procesados += lote.length
       let sent = 0
-      for (const user of lapsedUsers) {
+      for (const user of lote) {
         // Get email from profile
         const { data: profile } = await supabase
           .from("user_profiles")
@@ -140,7 +168,7 @@ export async function GET(req: NextRequest) {
         })
         if (ok) sent++
       }
-      results.push(`reengagement: ${sent} sent`)
+      results.push(`reengagement: ${sent} sent (lote ${lote.length}/${lapsedUsers.length})`)
     }
   } catch (e) {
     logger.error("[cron-emails] Re-engagement failed", { error: String(e) })
@@ -161,8 +189,11 @@ export async function GET(req: NextRequest) {
       .not("email", "is", null)
 
     if (expiringPremium && expiringPremium.length > 0) {
+      const lote = expiringPremium.slice(0, MAX_USUARIOS)
+      totalUsuarios += expiringPremium.length
+      procesados += lote.length
       let sent = 0
-      for (const user of expiringPremium) {
+      for (const user of lote) {
         if (!user.email || !user.premium_until) continue
         const daysLeft = Math.ceil((new Date(user.premium_until).getTime() - today.getTime()) / (24 * 60 * 60 * 1000))
         if (daysLeft <= 0) continue
@@ -170,13 +201,17 @@ export async function GET(req: NextRequest) {
         const { ok } = await sendPremiumExpiryEmail(user.email, user.display_name || "", { daysLeft })
         if (ok) sent++
       }
-      results.push(`premium_expiry: ${sent} sent`)
+      results.push(`premium_expiry: ${sent} sent (lote ${lote.length}/${expiringPremium.length})`)
     }
   } catch (e) {
     logger.error("[cron-emails] Premium expiry failed", { error: String(e) })
     results.push(`premium_expiry: error - ${String(e)}`)
   }
 
-  logger.info("[cron-emails] Completed", { results })
-  return NextResponse.json({ ok: true, results })
+  // ok honesto: cualquier fase que reportó error deja ok:false
+  const ok = !results.some(r => r.includes("error"))
+
+  logger.info("[cron-emails] Completed", { results, procesados, total: totalUsuarios })
+  logCronExecution("cron-emails", { ok, procesados, total: totalUsuarios, results }, t0)
+  return NextResponse.json({ ok, results, procesados, total: totalUsuarios })
 }

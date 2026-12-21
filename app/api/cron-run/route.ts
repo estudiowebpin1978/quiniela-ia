@@ -24,7 +24,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server"
-import { validateCronAuth, unauthorizedResponse } from "@/lib/cron/auth"
+import { validateCronAuth, unauthorizedResponse, logCronExecution } from "@/lib/cron/auth"
 import { getSupabaseAdmin } from "@/lib/supabase-client"
 import { esDiaSinSorteo } from "@/lib/feriados"
 import { TURNOS_ORDER, getDependency, resolverDependencia } from "@/lib/quiniela-timeline"
@@ -119,6 +119,19 @@ export async function GET(req: NextRequest) {
   const auth = await validateCronAuth(req)
   if (!auth.authorized) return unauthorizedResponse()
 
+  // Envoltura try/catch global: un throw no capturado queda registrado en
+  // cron_logs (como hace cron-aux) en vez de devolver 500 sin registro.
+  try {
+    return await ejecutarOrquestador(req, t0)
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e)
+    logger.error("[cron-run] Orchestrator crashed", { error })
+    logCronExecution("cron-run", { ok: false, error }, t0)
+    return NextResponse.json({ ok: false, error }, { status: 500 })
+  }
+}
+
+async function ejecutarOrquestador(req: NextRequest, t0: number): Promise<NextResponse> {
   const artNow = getArtNow()
   const turnoFilter = req.nextUrl.searchParams.get("turno")
   const forceAll = req.nextUrl.searchParams.get("force") === "1"
@@ -275,8 +288,23 @@ export async function GET(req: NextRequest) {
   const elapsed = Date.now() - t0
   logger.info("[cron-run] Orchestrator completed", { elapsed, results })
 
+  // ok honesto: cualquier fase que reporte "FAIL:" o "error:" deja ok:false
+  // (antes se respondía ok:true aunque todo hubiera fallado).
+  const fallos: string[] = []
+  for (const [fase, porTurno] of Object.entries(results)) {
+    if (typeof porTurno !== "object" || porTurno === null) continue
+    for (const [turno, msg] of Object.entries(porTurno as Record<string, string>)) {
+      if (typeof msg === "string" && (msg.startsWith("FAIL:") || msg.startsWith("error:"))) {
+        fallos.push(`${fase}.${turno}: ${msg}`)
+      }
+    }
+  }
+  const ok = fallos.length === 0
+
+  logCronExecution("cron-run", { ok, fecha: artNow.date, elapsed, fallos }, t0)
+
   return NextResponse.json({
-    ok: true,
+    ok,
     date: artNow.date,
     artTime: `${artNow.hour}:${String(artNow.minute).padStart(2, "0")}`,
     results,

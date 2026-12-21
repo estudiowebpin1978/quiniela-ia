@@ -82,8 +82,18 @@ export async function GET(req: NextRequest) {
     })
   }
 
-  // Evaluar efectividad de los factores V6 vs el sorteo oficial
-  const result = await evaluateV6Factors(turno, fecha)
+  // Evaluar efectividad de los factores V6 vs el sorteo oficial.
+  // Sin try/catch, un throw aquí respondía 500 sin dejar fila en cron_logs.
+  // Ahora el ok es siempre honesto: calculado a partir del resultado real.
+  let result: Awaited<ReturnType<typeof evaluateV6Factors>> | null = null
+  try {
+    result = await evaluateV6Factors(turno, fecha)
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e)
+    logger.error("[cron-feedback] evaluateV6Factors falló", { error, turno, fecha })
+    logCronExecution("cron-feedback", { ok: false, turno, fecha, error }, t0)
+    return NextResponse.json({ ok: false, error: "Error al evaluar los factores" }, { status: 500 })
+  }
 
   // Also adjust V7 adaptive weights
   let v7Result = null
@@ -137,21 +147,23 @@ export async function GET(req: NextRequest) {
     logger.warn("[cron-feedback] engine_performance update failed", { error: String(e) })
   }
 
-  logCronExecution("cron-feedback", {
-    turno,
-    fecha,
-    evaluated: !!result,
-    hitRate: result?.hitRate,
-  }, t0)
-
+  // ok honesto: si no hay resultado de evaluación, registramos y retornamos ok:false
   if (!result) {
+    logCronExecution("cron-feedback", { ok: false, turno, fecha, reason: "No se pudo evaluar (sin datos de predicción o cache)" }, t0)
     return NextResponse.json({
-      ok: true,
+      ok: false,
       skipped: true,
       reason: "No se pudo evaluar (sin datos de predicción o cache)",
       elapsed_ms: Date.now() - t0,
     })
   }
+
+  logCronExecution("cron-feedback", {
+    turno,
+    fecha,
+    evaluated: true,
+    hitRate: result?.hitRate,
+  }, t0)
 
   return NextResponse.json({
     ok: true,

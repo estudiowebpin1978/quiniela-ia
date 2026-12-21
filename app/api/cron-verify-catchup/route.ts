@@ -31,14 +31,17 @@ export async function GET(req: NextRequest) {
 
   // Sweep expired predictions
   let swept = 0
+  let sweepError: string | null = null
   try {
     const { data, error } = await supabase.rpc("sweep_expired_predictions" as never)
     if (error) {
+      sweepError = error.message
       logger.error("cron-verify-catchup: sweep failed", { error: error.message })
     } else {
       swept = data || 0
     }
   } catch (e) {
+    sweepError = String(e)
     logger.error("cron-verify-catchup: sweep exception", { error: String(e) })
   }
 
@@ -48,13 +51,20 @@ export async function GET(req: NextRequest) {
   }).format()
 
   const duration = Date.now() - start
-  logCronExecution("cron-verify-catchup", { swept }, start)
+  // El fallo del sweep debe quedar como "error" en cron_logs (antes quedaba
+  // "success" porque sólo se pasaba { swept }).
+  logCronExecution("cron-verify-catchup", {
+    swept,
+    ...(sweepError ? { ok: false, error: sweepError } : {}),
+  }, start)
 
   return NextResponse.json({
-    ok: true,
+    ok: !sweepError,
     fecha,
     swept,
     duration,
-    message: swept > 0 ? `${swept} predicciones procesadas` : "Sin predicciones pendientes"
+    message: sweepError
+      ? "Error al procesar predicciones pendientes"
+      : swept > 0 ? `${swept} predicciones procesadas` : "Sin predicciones pendientes"
   })
 }

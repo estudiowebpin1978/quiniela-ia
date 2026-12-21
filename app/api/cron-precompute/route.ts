@@ -17,8 +17,9 @@
  */
 
 import { NextRequest, NextResponse } from "next/server"
-import { validateCronAuth, unauthorizedResponse } from "@/lib/cron/auth"
+import { validateCronAuth, unauthorizedResponse, logCronExecution } from "@/lib/cron/auth"
 import { ejecutarLotePrecompute } from "@/lib/pipeline/precompute/lote-diario"
+import logger from "@/lib/logger"
 
 export const maxDuration = 300
 
@@ -26,6 +27,7 @@ export async function GET(req: NextRequest) {
   const auth = await validateCronAuth(req)
   if (!auth.authorized) return unauthorizedResponse()
 
+  const t0 = Date.now()
   const turnoFilter = req.nextUrl.searchParams.get("turno")
   if (!turnoFilter) {
     // Fan-out: cada turno se precompute en su propia invocación para no
@@ -36,12 +38,24 @@ export async function GET(req: NextRequest) {
     for (const t of turnos) {
       fetch(`${origin}/api/cron-precompute?turno=${encodeURIComponent(t)}`, {
         headers: { Authorization: `Bearer ${cronKey}` },
-      }).catch(() => {})
+      }).catch((e) => logger.warn("[cron-precompute] fan-out no entregado (¿CRON_SECRET ausente o ruta caída?)", { turno: t, error: String(e) }))
     }
+    // ok honesto: el fan-out siempre retorna true (fuego y olvido), pero registramos
+    // si el CRON_SECRET está configurado para que el operador sepa si es probable
+    // que el fan-out haya fallado en silencio por falta de secreto.
+    logCronExecution("cron-precompute", {
+      ok: true,
+      fanOutCronSecretConfigured: !!cronKey,
+      dispatched: turnos,
+    }, t0)
     return NextResponse.json({ ok: true, dispatched: turnos })
   }
 
   const result = await ejecutarLotePrecompute(turnoFilter, "route")
+
+  // ok honesto: delegado a la función, que devuelve ok verdadero solo si el lote
+  // completó exitosamente (no fuego y olvido).
+  logCronExecution("cron-precompute", { ok: result.ok, turno: turnoFilter }, t0)
 
   return NextResponse.json(result, { status: result.ok ? 200 : 500 })
 }

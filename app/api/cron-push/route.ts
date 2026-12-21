@@ -53,6 +53,7 @@ export async function GET(req: NextRequest) {
   })
 
   if (!turnoActual) {
+    logCronExecution("cron-push", { ok: true, turno: null, action: "skip", message: `No hay notificación pendiente ahora (${pad(currentHour)}:${pad(currentMin)})` }, t0)
     return NextResponse.json({
       ok: true,
       action: "skip",
@@ -68,6 +69,7 @@ export async function GET(req: NextRequest) {
   // Verificar suscriptores
   const subCount = await getSubscriptionCount()
   if (subCount === 0) {
+    logCronExecution("cron-push", { ok: true, turno: turnoActual.nombre, action: "skip", message: "No hay suscriptores para notificar" }, t0)
     return NextResponse.json({
       ok: true,
       action: "skip",
@@ -86,33 +88,46 @@ export async function GET(req: NextRequest) {
   const body = `Faltan ${tiempoFalta} para el sorteo de las ${pad(turnoActual.hora)}:${pad(turnoActual.min)}.\n\nGenerá tu análisis ahora y aumentá tus chances de ganar.`
 
   // Enviar push
-  const result = await sendPushToAll({
-    title,
-    body,
-    url: `/predictions?sorteo=${turnoActual.nombre.toLowerCase()}`,
-    data: {
-      turno: turnoActual.nombre.toLowerCase(),
-      type: "sorteo_reminder",
+  // Sin try/catch, una excepción en sendPushToAll respondía 500 sin fila en
+  // cron_logs: se envuelve y se registra el error.
+  try {
+    const result = await sendPushToAll({
+      title,
+      body,
+      url: `/predictions?sorteo=${turnoActual.nombre.toLowerCase()}`,
+      data: {
+        turno: turnoActual.nombre.toLowerCase(),
+        type: "sorteo_reminder",
+        tiempoFalta,
+      },
+    })
+
+    // Log para debugging
+    logger.info(`[cron-push] ${now.toISOString()} → ${turnoActual.nombre}: sent=${result.sent}, failed=${result.failed}, subs=${subCount}`)
+
+    logCronExecution("cron-push", { turno: turnoActual.nombre, sent: result.sent, failed: result.failed, subs: subCount }, t0)
+
+    return NextResponse.json({
+      ok: true,
+      action: "sent",
+      turno: turnoActual.nombre,
+      enviado: result.sent,
+      fallos: result.failed,
+      suscriptores: subCount,
       tiempoFalta,
-    },
-  })
-
-  // Log para debugging
-  logger.info(`[cron-push] ${now.toISOString()} → ${turnoActual.nombre}: sent=${result.sent}, failed=${result.failed}, subs=${subCount}`)
-
-  logCronExecution("cron-push", { turno: turnoActual.nombre, sent: result.sent, failed: result.failed, subs: subCount }, t0)
-
-  return NextResponse.json({
-    ok: true,
-    action: "sent",
-    turno: turnoActual.nombre,
-    enviado: result.sent,
-    fallos: result.failed,
-    suscriptores: subCount,
-    tiempoFalta,
-    proximoTurno: TURNOS.find(t => {
-      const next = (currentHour * 60 + currentMin) < (t.notifHora * 60 + t.notifMin)
-      return next
-    })?.nombre || TURNOS[0].nombre,
-  })
+      proximoTurno: TURNOS.find(t => {
+        const next = (currentHour * 60 + currentMin) < (t.notifHora * 60 + t.notifMin)
+        return next
+      })?.nombre || TURNOS[0].nombre,
+    })
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e)
+    logger.error("[cron-push] sendPushToAll falló", { error, turno: turnoActual.nombre })
+    logCronExecution("cron-push", { ok: false, turno: turnoActual.nombre, error }, t0)
+    return NextResponse.json({ ok: false, error: "Error al enviar las notificaciones push" }, { status: 500 })
+  }
 }
+
+// El header documenta POST /api/cron-push: sin este alias, un trigger externo
+// configurado con POST recibiría 405.
+export const POST = GET

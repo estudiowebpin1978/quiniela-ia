@@ -17,7 +17,14 @@ export async function GET(req: NextRequest) {
   const auth = await validateCronAuth(req)
   if (!auth.authorized) return unauthorizedResponse()
 
-  const r = await procesarVencimientosPremium()
-  logCronExecution("cron-premium-expiry", { ...r }, t0)
-  return NextResponse.json(r, { status: r.ok ? 200 : 500 })
+  // Sin try/catch, un throw respondía 500 sin dejar fila en cron_logs.
+  try {
+    const r = await procesarVencimientosPremium()
+    logCronExecution("cron-premium-expiry", { ...r }, t0)
+    return NextResponse.json(r, { status: r.ok ? 200 : 500 })
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e)
+    logCronExecution("cron-premium-expiry", { ok: false, error }, t0)
+    return NextResponse.json({ ok: false, error: "Error al procesar vencimientos premium" }, { status: 500 })
+  }
 }

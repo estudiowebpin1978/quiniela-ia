@@ -5,8 +5,19 @@
  *
  * Runs walk-forward backtesting for each turno, tests weight variations,
  * and updates engine_config with the best weights found.
- * Uses a time-bound loop (9s budget) to prevent Vercel timeouts.
- * Requires CRON_SECRET auth.
+ *
+ * CORREGIDO 2026-12-19 (auditoría de rutas cron):
+ *   - Los pesos de PRUEBA se escribían en `engine_config` de producción y la
+ *     restauración estaba sólo al final del turno: cualquier excepción o corte
+ *     (límite de subrequests de Workers) dejaba los pesos experimentales
+ *     activos para toda la app. Ahora la reescritura va en `finally`.
+ *   - `updateConfig` ignoraba el `error` del upsert: si fallaba, el backtest
+ *     evaluaba otra configuración y el "mejor" guardado no correspondía.
+ *   - `logCronExecution(..., Date.now())` en el catch registraba
+ *     `duration_ms ≈ 0`; ahora usa `t0`.
+ * Nota: `maxDuration` es inerte en Cloudflare (sólo lo lee @opennextjs/aws);
+ * el límite real es el presupuesto de tiempo + los subrequests de Workers.
+ * Requiere CRON_SECRET auth.
  */
 
 import { NextRequest, NextResponse } from "next/server"
@@ -35,7 +46,10 @@ const DEFAULT_WEIGHTS: Record<string, number> = {
   w_trend: 0.05,
 }
 
-const TIME_BUDGET_MS = 9_000 // 9 seconds — safe for Vercel serverless
+// Presupuesto de tiempo por invocación. En Cloudflare `maxDuration` es inerte
+// (sólo lo lee @opennextjs/aws): el tope real es este budget + el límite de
+// subrequests del plan. Cada candidato = 1 upsert + 1 RPC de backtest.
+const TIME_BUDGET_MS = 9_000
 
 interface BacktestResult {
   top10_hit_rate?: number
@@ -86,6 +100,11 @@ async function getConfig(
   return { ...DEFAULT_WEIGHTS }
 }
 
+/**
+ * Escribe la configuración en `engine_config`. Devuelve `false` si el upsert
+ * falla (antes se ignoraba el error: el backtest evaluaba otra configuración
+ * y el "mejor" guardado no correspondía).
+ */
 async function updateConfig(
   supabase: ReturnType<typeof getSupabaseAdmin>,
   turno: string,
@@ -93,8 +112,8 @@ async function updateConfig(
   backtestScore: number,
   totalTests: number,
   endDate: string,
-) {
-  await supabase.from("engine_config" as never).upsert({
+): Promise<boolean> {
+  const { error } = await supabase.from("engine_config" as never).upsert({
     engine_version: "omega_v6",
     turno,
     ...weights,
@@ -108,6 +127,12 @@ async function updateConfig(
     total_tests: totalTests,
     updated_at: new Date().toISOString(),
   } as never, { onConflict: "engine_version,turno" })
+
+  if (error) {
+    logger.error("cron-optimize: engine_config upsert failed", { turno, error: error.message })
+    return false
+  }
+  return true
 }
 
 export async function POST(req: NextRequest) {
@@ -155,50 +180,68 @@ export async function POST(req: NextRequest) {
 
       let bestRate = baselineRate
       let bestWeights = { ...currentWeights }
+      let guardadoFinal = false
 
-      for (const factor of FACTORS) {
-        // Time-bound check inside factor loop
-        if (Date.now() - t0 > TIME_BUDGET_MS) {
-          partialCompletion = true
-          break
-        }
+      // `finally` garantiza que NUNCA queden los pesos de prueba en producción:
+      // si el loop lanza (o el upsert del "mejor" falla), se restauran los
+      // pesos originales del turno.
+      try {
+        for (const factor of FACTORS) {
+          // Time-bound check inside factor loop
+          if (Date.now() - t0 > TIME_BUDGET_MS) {
+            partialCompletion = true
+            break
+          }
 
-        const baselineWeight = currentWeights[factor]
-        for (const delta of [0.03, -0.03]) {
-          const newWeight = Math.max(0.01, Math.min(0.50, baselineWeight + delta))
+          const baselineWeight = currentWeights[factor]
+          for (const delta of [0.03, -0.03]) {
+            const newWeight = Math.max(0.01, Math.min(0.50, baselineWeight + delta))
 
-          const testWeights = { ...currentWeights, [factor]: newWeight }
-          const sum = Object.values(testWeights).reduce((a, b) => a + b, 0)
-          if (Math.abs(sum - 1.0) > 0.01) {
-            const diff = 1.0 - newWeight
-            const otherSum = Object.entries(testWeights)
-              .filter(([k]) => k !== factor)
-              .reduce((a, [, v]) => a + v, 0)
-            if (otherSum > 0) {
-              for (const k of Object.keys(testWeights)) {
-                if (k !== factor) {
-                  testWeights[k] = Math.max(0.01, (testWeights[k] / otherSum) * diff)
+            const testWeights = { ...currentWeights, [factor]: newWeight }
+            const sum = Object.values(testWeights).reduce((a, b) => a + b, 0)
+            if (Math.abs(sum - 1.0) > 0.01) {
+              const diff = 1.0 - newWeight
+              const otherSum = Object.entries(testWeights)
+                .filter(([k]) => k !== factor)
+                .reduce((a, [, v]) => a + v, 0)
+              if (otherSum > 0) {
+                for (const k of Object.keys(testWeights)) {
+                  if (k !== factor) {
+                    testWeights[k] = Math.max(0.01, (testWeights[k] / otherSum) * diff)
+                  }
                 }
               }
+              const newSum = Object.values(testWeights).reduce((a, b) => a + b, 0)
+              if (Math.abs(newSum - 1.0) > 0.01) continue
             }
-            const newSum = Object.values(testWeights).reduce((a, b) => a + b, 0)
-            if (Math.abs(newSum - 1.0) > 0.01) continue
-          }
 
-          await updateConfig(supabase, turno, testWeights, 0, 0, endDate)
+            // Si el upsert de la variante falla, el backtest NO evaluaría esta
+            // configuración: se salta el candidato en vez de medir otra cosa.
+            const aplicada = await updateConfig(supabase, turno, testWeights, 0, 0, endDate)
+            if (!aplicada) continue
 
-          const testResult = await runV6Backtest(supabase, turno, startDate, endDate)
-          const testRate = Number(testResult.top10_hit_rate) || 0
+            const testResult = await runV6Backtest(supabase, turno, startDate, endDate)
+            const testRate = Number(testResult.top10_hit_rate) || 0
 
-          if (testRate > bestRate) {
-            bestRate = testRate
-            bestWeights = { ...testWeights }
+            if (testRate > bestRate) {
+              bestRate = testRate
+              bestWeights = { ...testWeights }
+            }
           }
         }
-      }
 
-      // Always save best found for this turno (even on partial completion)
-      await updateConfig(supabase, turno, bestWeights, bestRate, baseline.total_tests || 0, endDate)
+        // Save best found for this turno (even on partial completion)
+        guardadoFinal = await updateConfig(
+          supabase, turno, bestWeights, bestRate, baseline.total_tests || 0, endDate,
+        )
+      } finally {
+        if (!guardadoFinal) {
+          logger.warn("cron-optimize: restaurando pesos originales del turno", { turno })
+          await updateConfig(
+            supabase, turno, currentWeights, baselineRate, baseline.total_tests || 0, endDate,
+          )
+        }
+      }
 
       const improvement = bestRate - baselineRate
       results.push({
@@ -237,7 +280,8 @@ export async function POST(req: NextRequest) {
 
   } catch (err) {
     logger.error("cron-optimize: ERROR", { error: String(err) })
-    logCronExecution("cron-optimize", { error: String(err) }, Date.now())
+    // `t0` (no `Date.now()`): antes registraba duration_ms ≈ 0.
+    logCronExecution("cron-optimize", { error: String(err) }, t0)
     return NextResponse.json(
       { error: "Internal server error" },
       { status: 500 }

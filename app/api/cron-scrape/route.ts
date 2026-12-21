@@ -94,9 +94,11 @@ async function guardarDraw(fechaISO: string, turno: string, nums: number[], sour
       const next = getNextToPredictAfter(turno as TurnoQuiniela)
       if (next) {
         const cronKey = process.env.CRON_SECRET || ""
+        // Si el fan-out no se entrega, lo más probable es CRON_SECRET
+        // ausente (401 en silencio) o que la ruta esté caída.
         fetch(`${appOrigin}/api/cron-precompute?turno=${encodeURIComponent(next.turno)}`, {
           headers: { Authorization: `Bearer ${cronKey}` },
-        }).catch(() => {})
+        }).catch((e) => logger.warn("cron-scrape: fan-out a cron-precompute no entregado (¿CRON_SECRET ausente o ruta caída?)", { turno: next.turno, error: String(e) }))
       }
     } catch { /* non-fatal */ }
 
@@ -303,7 +305,10 @@ export async function GET(req: NextRequest) {
   let duration = Date.now() - start
 
   // ── Verification: runs immediately after draw save via verify_predictions_for_draw ──
-  let totalVerified = 0
+  // Nota: no se publica `totalVerified` — nunca se incrementaba y reportaba
+  // siempre 0 (falso). Contarlo requeriría propagar el resultado de
+  // verify_predictions_for_draw desde guardarDraw, que es más que un cambio
+  // puntual; se elimina de la respuesta y de cron_logs para no mentir.
   if (guardados > 0) {
     try {
       // Update engine performance after scrapes
@@ -519,7 +524,6 @@ export async function GET(req: NextRequest) {
     divergences,
     eliminadas,
     drawsDeleted,
-    totalVerified,
     sourceStats,
     saveErrors,
     duration,
@@ -532,7 +536,6 @@ export async function GET(req: NextRequest) {
     errores,
     divergences,
     eliminadas,
-    totalVerified,
     duration,
     sourceStats,
     resultados,

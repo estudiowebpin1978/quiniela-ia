@@ -20,6 +20,12 @@ export const maxDuration = 300
 
 const BATCH_DELAY_MS = 1500
 
+// Presupuesto global de tiempo por invocación: con sleeps de 1500 ms/fecha y
+// 800 ms/turno, un rango largo (hasta 365 días) se comía decenas de minutos y
+// cientos de subrequests, excediendo los límites de Workers. Al agotarse, el
+// bucle corta con partial=true y el resto se cubre con invocaciones siguientes.
+const TIME_BUDGET_MS = 45_000
+
 function fechaArgentina(offsetDays = 0): string {
   const d = new Date(Date.now() + offsetDays * 86400_000)
   return new Intl.DateTimeFormat("en-CA", {
@@ -57,14 +63,14 @@ async function tieneDraw(fechaISO: string, turno: string): Promise<boolean> {
   } catch { return false }
 }
 
-async function scrapeDate(fechaISO: string): Promise<{ saved: number; errors: number; details: string[] }> {
+async function scrapeDate(fechaISO: string, deadline = Infinity): Promise<{ saved: number; errors: number; details: string[]; partial: boolean }> {
   const supabase = getSupabaseAdmin()
   const [yyyy, mm, dd] = fechaISO.split("-")
   const fUrl = `${dd}-${mm}-${yyyy.slice(-2)}`
   const diaSemana = new Date(`${fechaISO}T12:00:00Z`).getDay()
 
   if (esDiaSinSorteo(fechaISO, diaSemana)) {
-    return { saved: 0, errors: 0, details: ["skip: feriado/domingo"] }
+    return { saved: 0, errors: 0, details: ["skip: feriado/domingo"], partial: false }
   }
 
   let saved = 0
@@ -72,6 +78,12 @@ async function scrapeDate(fechaISO: string): Promise<{ saved: number; errors: nu
   const details: string[] = []
 
   for (const turno of TURNOS) {
+    // Presupuesto global: no arrancar un turno nuevo si ya se agotó
+    if (Date.now() >= deadline) {
+      details.push("partial: presupuesto de tiempo agotado")
+      return { saved, errors, details, partial: true }
+    }
+
     if (await tieneDraw(fechaISO, turno)) {
       details.push(`${turno}: exists`)
       continue
@@ -119,12 +131,15 @@ async function scrapeDate(fechaISO: string): Promise<{ saved: number; errors: nu
     await new Promise(r => setTimeout(r, 800))
   }
 
-  return { saved, errors, details }
+  return { saved, errors, details, partial: false }
 }
 
 export async function GET(req: NextRequest) {
+  const t0 = Date.now()
   const authResult = await validateCronAuth(req)
   if (!authResult.authorized) return unauthorizedResponse()
+
+  const deadline = t0 + TIME_BUDGET_MS
 
   const fromParam = req.nextUrl.searchParams.get("from")
   const toParam = req.nextUrl.searchParams.get("to")
@@ -138,7 +153,10 @@ export async function GET(req: NextRequest) {
     fromDate = fromParam
     toDate = toParam
   } else if (daysParam) {
-    const days = Math.min(parseInt(daysParam) || 30, 365)
+    // Clamp a 60 días por invocación: con los rate limits por fecha/turno,
+    // rangos mayores exceden el presupuesto de tiempo y los subrequests de
+    // Workers; un año completo se cubre con invocaciones sucesivas.
+    const days = Math.min(parseInt(daysParam) || 30, 60)
     const end = new Date()
     const start = new Date()
     start.setDate(start.getDate() - days)
@@ -224,17 +242,26 @@ export async function GET(req: NextRequest) {
   let totalSaved = 0
   let totalErrors = 0
   let datesProcessed = 0
+  let partial = false
   const results: Array<{ date: string; saved: number; errors: number }> = []
 
   logger.info("cron-backfill: starting", { from: fromDate, to: toDate, totalDates: dates.length })
 
   for (const date of dates) {
+    // Presupuesto global: si se agota, cortamos acá (flag partial) y el resto
+    // se procesa en la próxima invocación.
+    if (Date.now() >= deadline) {
+      partial = true
+      logger.info("cron-backfill: time budget exhausted", { datesProcessed, elapsed: Date.now() - t0 })
+      break
+    }
+
     const ds = new Date(date + "T12:00:00Z").getDay()
     if (ds === 0 || esDiaSinSorteo(date, ds)) {
       continue
     }
 
-    const result = await scrapeDate(date)
+    const result = await scrapeDate(date, deadline)
     totalSaved += result.saved
     totalErrors += result.errors
     datesProcessed++
@@ -244,6 +271,11 @@ export async function GET(req: NextRequest) {
       logger.info("cron-backfill: date scraped", { date, saved: result.saved, errors: result.errors })
     }
 
+    if (result.partial) {
+      partial = true
+      break
+    }
+
     // Rate limit between dates
     await new Promise(r => setTimeout(r, BATCH_DELAY_MS))
   }
@@ -251,14 +283,16 @@ export async function GET(req: NextRequest) {
   logCronExecution("cron-backfill", {
     from: fromDate, to: toDate,
     datesProcessed, totalSaved, totalErrors,
+    partial,
     ...(rangeNote ? { rangeNote } : {}),
-  }, Date.now())
+  }, t0)
 
   return NextResponse.json({
-    ok: true,
+    ok: totalErrors === 0,
     from: fromDate, to: toDate,
     ...(rangeNote ? { rangeNote } : {}),
     datesProcessed, totalSaved, totalErrors,
+    partial,
     results: results.slice(0, 50),
   })
 }
