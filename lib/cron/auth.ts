@@ -84,23 +84,39 @@ export async function validateCronAuth(req: NextRequest): Promise<CronAuthResult
   // falta en el entorno de la ruta, no quedaba NINGUNA señal. Se registra en
   // cron_logs SÓLO cuando hubo un intento de autenticación (header o ?secret=),
   // para no llenar la tabla con requests de bots sin credenciales.
+  //
+  // AWAIT con tope de 2s: el insert "fire-and-forget" anterior nunca llegaba
+  // a BD — Workers congela el isolate al enviar la respuesta y la promesa
+  // pendiente se pierde (verificado en producción 2026-12-29: el 401 se
+  // respondía pero no aparecía fila). El await garantiza la señal.
   if (authHeader || secret) {
     const motivo = expected
       ? "Token de cron inválido (no coincide con CRON_SECRET)"
       : "CRON_SECRET no configurado en el entorno de la ruta"
-    import("@/lib/supabase-client")
-      .then(({ getSupabaseAdmin }) => {
+    const insertar = async (): Promise<void> => {
+      try {
+        const { getSupabaseAdmin } = await import("@/lib/supabase-client")
         const admin = getSupabaseAdmin()
-        if (!admin) return null
-        return admin.from("cron_logs").insert({
+        if (!admin) return
+        // `status` tiene CHECK (success|error|timeout): un valor 'unauthorized'
+        // era rechazado por BD y el catch lo tragaba en silencio (bug del
+        // primer intento, 2026-12-29). Se registra como 'error' con el
+        // motivo explícito y http_status en metadata.
+        await admin.from("cron_logs").insert({
           cron_name: req.nextUrl.pathname,
-          status: "unauthorized",
+          status: "error",
           duration_ms: 0,
-          error_message: motivo,
-          metadata: { fuente: authHeader ? "header" : "query" },
+          error_message: `401 Unauthorized — ${motivo}`,
+          metadata: { http_status: 401, fuente: authHeader ? "header" : "query" },
         })
-      })
-      .catch(() => {})
+      } catch {
+        // Nunca afecta la respuesta de auth.
+      }
+    }
+    await Promise.race([
+      insertar(),
+      new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+    ])
   }
 
   return { authorized: false, reason: "Unauthorized", source: "unknown" }
