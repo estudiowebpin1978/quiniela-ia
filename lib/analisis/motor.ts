@@ -59,13 +59,22 @@ export function ejecutarAnalisisCompleto(
   config: ConfiguracionAnalisis = {}
 ): AnalisisCompleto {
   const cfg = { ...DEFAULT_CONFIG, ...config };
-  const diasAnalisis = cfg.diasAnalisis || 90;
 
-  const fechaLimite = new Date();
-  fechaLimite.setDate(fechaLimite.getDate() - diasAnalisis);
+  // `diasAnalisis <= 0` = SIN CORTE: análisis sobre TODO el historial
+  // (2026-12-29 — pedido: "los análisis siempre sobre el total de historiales").
+  // Los analizadores internos re-filtran por `fecha >= hoy - diasAnalisis`, así
+  // que se les pasa la ventana EFECTIVA (desde el sorteo más antiguo) para que
+  // ninguno recorte en el camino.
+  const sinCorte = (cfg.diasAnalisis ?? 90) <= 0;
+  const configDias = cfg.diasAnalisis ?? 90;
 
-  let sorteosFiltrados = sorteos.filter(s => new Date(s.fecha) >= fechaLimite);
-  
+  let sorteosFiltrados = sorteos.slice();
+  if (!sinCorte) {
+    const fechaLimite = new Date();
+    fechaLimite.setDate(fechaLimite.getDate() - configDias);
+    sorteosFiltrados = sorteos.filter(s => new Date(s.fecha) >= fechaLimite);
+  }
+
   if (cfg.turno) {
     sorteosFiltrados = sorteosFiltrados.filter(
       s => s.turno.toLowerCase() === cfg.turno!.toLowerCase()
@@ -74,6 +83,16 @@ export function ejecutarAnalisisCompleto(
 
   const totalSorteos = sorteosFiltrados.length;
   const totalNumeros = sorteosFiltrados.reduce((sum, s) => sum + (Array.isArray(s.numbers) ? s.numbers.length : 0), 0);
+
+  // Ventana efectiva informada (para `resumen.diasAnalisis` y los analizadores).
+  let diasAnalisis = configDias;
+  if (sinCorte && totalSorteos > 0) {
+    const minFecha = sorteosFiltrados.reduce(
+      (min, s) => (new Date(s.fecha) < min ? new Date(s.fecha) : min),
+      new Date(sorteosFiltrados[0].fecha)
+    );
+    diasAnalisis = Math.max(1, Math.ceil((Date.now() - minFecha.getTime()) / 86400000) + 1);
+  }
 
   const frecuencia = analizarFrecuencia(sorteosFiltrados, {
     incluir2Cifras: cfg.incluir2Cifras,

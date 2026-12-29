@@ -11,16 +11,18 @@ function pad(n: number, l = 2): string {
 }
 
 export async function GET(req: NextRequest) {
-  // Cómputo pesado (análisis completo sobre hasta 2.000 sorteos) → exige
+  // Cómputo pesado (análisis sobre TODO el historial, paginado) → exige
   // CRON_SECRET o JWT de admin. Sin callers internos: se exige siempre.
   const authResult = await validateCronAuth(req);
   if (!authResult.authorized) return unauthorizedResponse();
 
   const { searchParams } = new URL(req.url);
   const turno = searchParams.get('turno') || 'todos';
-  // Clamp del parámetro de usuario: 1..365 días, default 30 (evita NaN y valores extremos)
-  const rawDias = parseInt(searchParams.get('dias') || '30', 10);
-  const dias = Number.isFinite(rawDias) ? Math.min(365, Math.max(1, rawDias)) : 30;
+  // 2026-12-29: por defecto el análisis corre sobre TODO el historial
+  // (sin parámetro `dias`, o `dias=0`). Se acepta un número para ventanas
+  // explícitas (1..36500 días); 0 o ausente = sin corte.
+  const rawDias = searchParams.has('dias') ? parseInt(searchParams.get('dias') || '', 10) : 0;
+  const dias = Number.isFinite(rawDias) ? Math.min(36500, Math.max(0, rawDias)) : 0;
 
   // Validate turno against whitelist to prevent PostgREST injection
   const VALID_TURNOS = ['todos', 'previa', 'primera', 'matutina', 'vespertina', 'nocturna'];
@@ -44,24 +46,35 @@ export async function GET(req: NextRequest) {
   const to = setTimeout(() => ctrl.abort(), 25000);
 
   try {
-    // Topo de 2000 filas (antes 10000): suficiente para ~5 turnos × 1 año+ de
-    // historial y evita traer tablas completas a Workers en cada llamada.
-    let url = `${SB}/rest/v1/draws?select=date,turno,numbers&order=date.desc&limit=2000`;
-    if (turno !== 'todos') {
-      url += `&turno=ilike.*${turno}*`;
-    }
+    // Historial COMPLETO: paginado en páginas de 1000 (PostgREST capa a 1000
+    // filas por request — `max_rows` en supabase/config.toml), tope de
+    // seguridad de 50 páginas (50.000 sorteos). Orden con tiebreak `id` para
+    // que el offset no salte ni repita filas entre páginas.
+    const pageSize = 1000;
+    const maxPages = 50;
+    const rows: DrawRow[] = [];
+    for (let page = 0; page < maxPages; page++) {
+      let url = `${SB}/rest/v1/draws?select=date,turno,numbers&order=date.desc,turno.asc,id.asc&limit=${pageSize}&offset=${page * pageSize}`;
+      if (turno !== 'todos') {
+        url += `&turno=ilike.*${turno}*`;
+      }
 
-    const res = await fetch(url, {
-      headers: { 'apikey': SK, 'Authorization': `Bearer ${SK}` },
-      signal: ctrl.signal
-    });
+      const res = await fetch(url, {
+        headers: { 'apikey': SK, 'Authorization': `Bearer ${SK}` },
+        signal: ctrl.signal
+      });
+
+      if (!res.ok) {
+        clearTimeout(to);
+        return NextResponse.json({ error: `Error fetching data: ${res.status}` }, { status: 500 });
+      }
+
+      const batch: DrawRow[] = await res.json();
+      rows.push(...batch);
+      if (batch.length < pageSize) break;
+    }
     clearTimeout(to);
 
-    if (!res.ok) {
-      return NextResponse.json({ error: `Error fetching data: ${res.status}` }, { status: 500 });
-    }
-
-    const rows: DrawRow[] = await res.json();
     if (!rows?.length) {
       // Antes: 200 con { error } (swallow). Ahora 502 + log con mensaje genérico.
       logger.error('[AnalisisAvanzado] Sin datos disponibles en draws', { turno, dias });

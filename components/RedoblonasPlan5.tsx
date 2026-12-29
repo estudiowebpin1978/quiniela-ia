@@ -19,6 +19,7 @@
  */
 import { useEffect, useMemo, useState } from "react"
 import { getAccessToken } from "@/lib/auth"
+import { AZAR_CONJUNTA } from "@/lib/analisis/redoblonas-coocurrencia"
 
 interface Props {
   turno: string
@@ -143,8 +144,10 @@ export default function RedoblonasPlan5({ turno, anchors }: Props) {
   const statsActuales = resultadoStats.key === requestKey ? resultadoStats : null
   const stats = statsActuales?.stats ?? null
   const statsError = statsActuales?.error ?? null
-  // Texto de "Puestos Oficiales" tal como se pidió — criterio interno del plan
-  const AZAR_CONJUNTA = ((20 * 19) / (100 * 99)) * 100
+  // Texto de "Puestos Oficiales" tal como se pidió — criterio interno del plan.
+  // Azar de referencia: constante compartida (valor exacto empírico 3.1986%
+  // sobre draws reales; ver redoblonas-coocurrencia.ts) en %.
+  const AZAR_CONJUNTA_PCT = AZAR_CONJUNTA * 100
 
   // Guardado de las 5 jugadas como predicción (Premium) — verifica solas
   const [guardando, setGuardando] = useState<"idle" | "ok" | "err" | "duplicado" | "saving">("idle")
@@ -365,7 +368,7 @@ export default function RedoblonasPlan5({ turno, anchors }: Props) {
         </p>
 
         <p style={{ color: "#64748b", margin: "8px 0 0", fontSize: 10, lineHeight: 1.5 }}>
-          Referencia azar P(ambos) ≈ {AZAR_CONJUNTA.toFixed(2)}% por par. Criterio interno del plan (ordenación por las 4
+          Referencia azar P(ambos) ≈ {AZAR_CONJUNTA_PCT.toFixed(2)}% por par. Criterio interno del plan (ordenación por las 4
           primeras posiciones de 2 cifras del motor) — no equivale a la Redoblona Exacta oficial (1° y 2° en orden, 3500×) ni
           a la Redoblona por Extensión. No hay ventaja demostrada sobre el azar: cualquier jugada gana o pierde por
           probabilidad pura. Jugar con responsabilidad.

@@ -237,20 +237,32 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // ── Heatmap de frecuencias (00-99) — fuente: draws oficiales (últimos ≤400) ──
+    // ── Heatmap de frecuencias (00-99) — fuente: draws oficiales, TODO el
+    // historial del turno (paginado; PostgREST capa a 1000 filas/request) ──
     let heatmap: HeatmapItem[] = []
     let totalSorteos = 0
     let sorteosDesde: string | null = null
     let sorteosHasta: string | null = null
     try {
-      const { data: heatmapRows } = await supabaseAdmin
-        .from("draws")
-        .select("numbers, date")
-        .eq("turno", turnoCanonical)
-        .in("jurisdiccion", jurisParaTurno(turnoCanonical))
-        .order("date", { ascending: false })
-        .limit(400)
-      const rows = Array.isArray(heatmapRows) ? (heatmapRows as Array<{ numbers: number[]; date: string }>) : []
+      const heatmapRows: Array<{ numbers: number[]; date: string }> = []
+      const pageSize = 1000
+      for (let page = 0; page < 30; page++) {
+        const { data: batch, error: batchErr } = await supabaseAdmin
+          .from("draws")
+          .select("numbers, date")
+          .eq("turno", turnoCanonical)
+          .in("jurisdiccion", jurisParaTurno(turnoCanonical))
+          .order("date", { ascending: false })
+          .order("id", { ascending: true }) // tiebreak estable entre páginas
+          .range(page * pageSize, page * pageSize + pageSize - 1)
+        if (batchErr) throw batchErr
+        const arr = Array.isArray(batch)
+          ? (batch as Array<{ numbers: number[]; date: string }>)
+          : []
+        heatmapRows.push(...arr)
+        if (arr.length < pageSize) break
+      }
+      const rows = heatmapRows
       totalSorteos = rows.length
       sorteosHasta = rows[0]?.date ?? null
       sorteosDesde = rows[rows.length - 1]?.date ?? null

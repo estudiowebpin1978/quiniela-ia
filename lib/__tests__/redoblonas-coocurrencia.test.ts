@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest"
 import {
   calcularCoOcurrencias,
   numerosUnicosDosCifras,
+  AZAR_CONJUNTA,
 } from "@/lib/analisis/redoblonas-coocurrencia"
 
 describe("redoblonas/co-ocurrencia — numerosUnicosDosCifras", () => {
@@ -40,7 +41,9 @@ describe("redoblonas/co-ocurrencia — calcularCoOcurrencias", () => {
     expect(p521!.frecuencia).toBe(2)
     expect(p521!.probConjunta).toBeCloseTo(1, 6)
     expect(p521!.probA_dado_B).toBeCloseTo(1, 6)
-    expect(p521!.sobreAzar).toBeCloseTo(1 / ((20 * 19) / (100 * 99)), 3)
+    // sobreAzar usa AZAR_CONJUNTA (azar real del criterio mod-100 = 3.1986%,
+    // ver constante) → 1 / 0.031986 ≈ 31.26
+    expect(p521!.sobreAzar).toBeCloseTo(1 / AZAR_CONJUNTA, 3)
 
     // Un número que sólo está en un sorteo no puede formar pareja freq=2
     expect(par(5, 13)).toBeUndefined()

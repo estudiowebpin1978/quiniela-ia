@@ -30,6 +30,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { getSupabaseAdmin } from "@/lib/supabase-client"
+import { ERA_REAL_WALKFORWARD } from "@/lib/ensemble/meta-ensemble"
 import { validateCronAuth, unauthorizedResponse } from "@/lib/cron/auth"
 import { esDiaSinSorteo } from "@/lib/feriados"
 
@@ -481,6 +482,9 @@ export async function GET(req: NextRequest) {
       .select("turno, engine_name, is_hit, is_near_miss")
       // Muestra acotada para el chequeo de salud (basta con verificar que hay
       // datos y agrupar por turno): evita bajar la tabla completa.
+      // Era real (2026-12-29): los folds pre-2026-01-23 son sintéticos y
+      // reportaban hits perfectos — este panel debe mostrar datos reales.
+      .gte("test_date", ERA_REAL_WALKFORWARD)
       .limit(100)
 
     const wfByTurno: Record<string, { total: number; hits: number; nearMisses: number; engines: string[] }> = {}

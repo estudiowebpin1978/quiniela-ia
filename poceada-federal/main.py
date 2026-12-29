@@ -127,7 +127,10 @@ def cmd_run(args: argparse.Namespace) -> dict:
         informe["scrape"] = ingesta.sincronizar(cuantos=args.cuantos)
     informe["eval"] = ingesta.evaluar_predicciones()
     informe["stats"] = ingesta.recalcular_estadisticas()
-    informe["predict"] = cmd_predict(args, actualizar_datos=not sin_scrape)
+    # `actualizar_datos=False`: el scrape de arriba ya corrió (o se pidió
+    # --sin-scrape). Antes pasaba `not sin_scrape` → cmd_predict volvía a
+    # scrapear (2º scrape por corrida, ~2x tiempo y rate-limit innecesario).
+    informe["predict"] = cmd_predict(args, actualizar_datos=False)
     return informe
 
 

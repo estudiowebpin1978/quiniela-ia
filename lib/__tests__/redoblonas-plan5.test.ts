@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest"
 import { calcularStatsPares } from "@/lib/analisis/redoblonas-plan5"
+import { AZAR_CONJUNTA } from "@/lib/analisis/redoblonas-coocurrencia"
 
 const drawA = [1005, 2003, 3001, 4013, 5027, 6031, 7044, 8052, 9068, 1073, 2084, 3091, 1212, 3616, 4717, 5521, 6223, 7624, 8825, 9426]
 const drawB = [2005, 3017, 4003, 7001, 4113, 5027, 6031, 8013, 9068, 1073, 2084, 3091, 1212, 3616, 4717, 5521, 6223, 7624, 8825, 9426]
@@ -31,7 +32,8 @@ describe("redoblonas/plan5 — calcularStatsPares", () => {
     expect(par(5, 27)!.frecuencia).toBe(2)
     expect(par(27, 31)!.frecuencia).toBe(2)
     expect(par(5, 3)!.probConjunta).toBeCloseTo(2 / 3, 6)
-    expect(par(5, 3)!.sobreAzar).toBeCloseTo((2 / 3) / ((20 * 19) / (100 * 99)), 5)
+    // sobreAzar usa AZAR_CONJUNTA compartida (azar real mod-100 = 3.1986%)
+    expect(par(5, 3)!.sobreAzar).toBeCloseTo((2 / 3) / AZAR_CONJUNTA, 5)
 
     // drawA: 3 completos · drawB: 3 completos · drawC: 0 completos
     expect(stats.distribucion).toEqual([1, 0, 0, 2])

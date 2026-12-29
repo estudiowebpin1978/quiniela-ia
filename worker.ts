@@ -43,10 +43,20 @@ const worker = {
   fetch: openNextWorker.fetch,
 
   scheduled(controller: ScheduledController, env: WorkerEnvironment, ctx: WorkerContext) {
+    // Observabilidad: cualquier throw de acá abajo queda SÓLO en los logs de
+    // Workers (nunca llega a la ruta → sin fila en cron_logs). Se loguea antes
+    // de cada throw para poder diagnosticar un cron "muerto" sin `wrangler tail`.
+    console.log(`[cron] scheduled disparado: "${controller.cron}"`)
     const task = (async () => {
       const path = CRON_PATHS[controller.cron]
-      if (!path) throw new Error(`Unsupported cron schedule: ${controller.cron}`)
-      if (!env.CRON_SECRET) throw new Error("CRON_SECRET is not configured for the scheduled Worker")
+      if (!path) {
+        console.error(`[cron] schedule sin mapeo: "${controller.cron}"`)
+        throw new Error(`Unsupported cron schedule: ${controller.cron}`)
+      }
+      if (!env.CRON_SECRET) {
+        console.error(`[cron] CRON_SECRET ausente en el entorno del Worker (${path})`)
+        throw new Error("CRON_SECRET is not configured for the scheduled Worker")
+      }
 
       // ORIGEN: APP_URL es una var runtime que vivía sólo en el dashboard.
       // `wrangler deploy` borra las vars no declaradas en wrangler.jsonc, y
@@ -56,10 +66,14 @@ const worker = {
       // wrangler.jsonc y, si aun así falta, se cae al origen público ya
       // declarado (NEXT_PUBLIC_BASE_URL, mismo valor) antes de rendirse.
       const origen = env.APP_URL || env.NEXT_PUBLIC_BASE_URL
-      if (!origen) throw new Error("APP_URL/NEXT_PUBLIC_BASE_URL is not configured for the scheduled Worker")
+      if (!origen) {
+        console.error(`[cron] APP_URL/NEXT_PUBLIC_BASE_URL ausente (${path})`)
+        throw new Error("APP_URL/NEXT_PUBLIC_BASE_URL is not configured for the scheduled Worker")
+      }
 
       const appUrl = new URL(origen)
       if (appUrl.protocol !== "https:" || appUrl.pathname !== "/" || appUrl.search || appUrl.hash) {
+        console.error(`[cron] APP_URL inválida: "${origen}" (${path})`)
         throw new Error("APP_URL must be an HTTPS origin")
       }
 
@@ -70,11 +84,16 @@ const worker = {
       )
 
       if (!response.ok) {
+        console.error(`[cron] ${path} respondió HTTP ${response.status}`)
         throw new Error(`${path} returned HTTP ${response.status}`)
       }
 
       console.log(`Scheduled ${controller.cron} ${path} completed with HTTP ${response.status}`)
-    })()
+    })().catch((e) => {
+      // Se loguea y NO se relanza: una promesa rechazada dentro de waitUntil
+      // no es visible ni en Observability. El log es la única pista.
+      console.error(`[cron] scheduled "${controller.cron}" falló: ${e instanceof Error ? e.message : String(e)}`)
+    })
 
     ctx.waitUntil(task)
   },

@@ -90,9 +90,20 @@ jobs:
         # Los sorteos nuevos los ingiere la máquina local (la API los
         # sincroniza al cargar la página). Un fallo real de eval/predict
         # sigue dejando el job en rojo.
+        #
+        # 2026-12-29: antes el `||` encadenado dejaba el job en VERDE aunque
+        # el fallback también fallara (exit code = último comando… ok, pero
+        # sin mensaje de error explícito) y en verde silencioso cuando el
+        # fallback corría sin ingesta nueva. Ahora se marca con ::warning::
+        # / ::notice:: / ::error:: para que sea visible en la pestaña
+        # Annotations del run.
         run: |
           COMANDO="${{ github.event.inputs.comando || 'run' }}"
-          python main.py "$COMANDO" || {
-            echo "::warning::Primer intento falló (¿fuente inaccesible?). Reintento sin scrape."
-            python main.py "$COMANDO" --sin-scrape
-          }
+          if ! python main.py "$COMANDO"; then
+            echo "::warning::Primer intento de '$COMANDO' falló (¿fuente oficial inaccesible desde el runner?). Reintento SIN scrape: eval + stats + predict sobre los datos ya en BD."
+            if ! python main.py "$COMANDO" --sin-scrape; then
+              echo "::error::'$COMANDO' falló también SIN scrape: el pipeline (eval/predict/stats) está roto, revisar logs."
+              exit 1
+            fi
+            echo "::notice::Reintento sin scrape OK — esta corrida NO ingirió sorteo nuevo; la ingesta la hace la máquina local."
+          fi

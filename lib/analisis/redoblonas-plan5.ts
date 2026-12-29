@@ -8,6 +8,7 @@
  * Determinista. Sin red. Sin simulación: puro conteo sobre datos oficiales.
  * describe el pasado — no garantiza el futuro.
  */
+import { AZAR_CONJUNTA } from "./redoblonas-coocurrencia"
 
 export interface ParesStatsRow {
   a: number
@@ -16,7 +17,7 @@ export interface ParesStatsRow {
   frecuencia: number
   /** P(ambos presentes) = frecuencia / muestra. */
   probConjunta: number
-  /** probConjunta / (20·19/(100·99)) — azar = 1.0. */
+  /** probConjunta / AZAR_CONJUNTA (azar real mod-100 ≈ 3.20%) — azar = 1.0. */
   sobreAzar: number
 }
 
@@ -36,8 +37,6 @@ export interface ParesStats {
   alMenos3: number
   nota: string
 }
-
-const AZAR_CONJUNTA = (20 * 19) / (100 * 99)
 
 const pad2 = (n: number) => String(n).padStart(2, "0")
 

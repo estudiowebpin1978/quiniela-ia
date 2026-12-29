@@ -1,35 +1,47 @@
 import { NextRequest, NextResponse } from "next/server"
 import { getSupabaseAdmin } from '@/lib/supabase-client'
+import { jurisParaTurno } from '@/lib/procedencia'
 import logger from '@/lib/logger'
 
 export const maxDuration = 30
 
-const GAME_ID = "ac593199-c299-4f03-b1b7-8675fe4fa6d9"
 const TURNOS = ["Previa", "Primera", "Matutina", "Vespertina", "Nocturna"]
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const turnoRaw = searchParams.get("turno") || "Primera"
   const turno = TURNOS.includes(turnoRaw) ? turnoRaw : "Primera"
-  const juegoId = GAME_ID
-  // Clamp del parámetro de usuario: 1..100 sorteos, default 20 (evita bajadas gigantes)
+  // 2026-12-29: por defecto TODO el historial del turno. `limite` opcional
+  // (1..10000) para ventanas explícitas; sin parámetro = total.
+  // Además: el filtro anterior era `.eq("game_id", …)` — y ese game_id está
+  // COMPARTIDO con Provincia (matcheaba las 1401 filas de ambos juegos) → el
+  // histograma mezclaba jurisdicciones. Ahora se filtra por jurisdicción como
+  // el resto del pipeline (lib/procedencia.ts, frente C).
   const rawLimite = Number(searchParams.get("limite"))
   const limite = Number.isFinite(rawLimite) && rawLimite > 0
-    ? Math.min(100, Math.max(1, Math.floor(rawLimite)))
-    : 20
+    ? Math.min(10000, Math.floor(rawLimite))
+    : 0 // 0 = todo el historial
 
   try {
     const supabase = getSupabaseAdmin()
-    const { data: rows, error } = await supabase
-      .from("draws")
-      .select("date, numbers")
-      .eq("turno", turno)
-      .eq("game_id", juegoId)
-      .order("date", { ascending: false })
-      .limit(limite)
-
-    if (error) throw new Error(error.message)
-    const sorteos = Array.isArray(rows) ? rows : []
+    // Paginado (PostgREST capa a 1000 filas por request), tope 50 páginas.
+    const paginados: Array<{ date: string; numbers: number[] }> = []
+    const pageSize = 1000
+    for (let page = 0; page < 50; page++) {
+      const { data: batch, error } = await supabase
+        .from("draws")
+        .select("date, numbers")
+        .eq("turno", turno)
+        .in("jurisdiccion", jurisParaTurno(turno))
+        .order("date", { ascending: false })
+        .order("id", { ascending: true }) // tiebreak estable entre páginas
+        .range(page * pageSize, page * pageSize + pageSize - 1)
+      if (error) throw new Error(error.message)
+      const arr = Array.isArray(batch) ? batch : []
+      paginados.push(...arr)
+      if (arr.length < pageSize) break
+    }
+    const sorteos = limite > 0 ? paginados.slice(0, limite) : paginados
     const totalSorteos = sorteos.length
 
     if (totalSorteos === 0) {

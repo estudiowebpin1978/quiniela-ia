@@ -14,6 +14,7 @@
  */
 import { createClient } from "@supabase/supabase-js"
 import { createRng, hashSeed } from "../lib/math/seeded-rng"
+import { ERA_REAL_WALKFORWARD } from "../lib/ensemble/meta-ensemble"
 import { writeFileSync } from "fs"
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://wazkylxgqckjfkcmfotl.supabase.co"
@@ -49,6 +50,12 @@ async function* fetchAll(): AsyncGenerator<Row[]> {
       .from("walkforward_results")
       .select("turno,test_date,engine_name,predicted_numbers,actual_numbers")
       .in("engine_name", ENGINES)
+      // Era real (2026-12-29): los folds con test_date anterior a 2026-01-23
+      // son sintéticos (actual = secuencias aritméticas, hits 10/10) y
+      // ENGANCHABAN el cálculo completo → los números del doc
+      // PLAN5_WALKFORWARD_2026-11.md estaban inflados. Verificado: con el
+      // filtro, n cae de ~14k a los folds reales de la era de draws.
+      .gte("test_date", ERA_REAL_WALKFORWARD)
       .range(offset, offset + page - 1)
     if (error) throw error
     if (!data || data.length === 0) return

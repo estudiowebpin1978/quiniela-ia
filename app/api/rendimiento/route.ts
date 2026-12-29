@@ -86,27 +86,31 @@ export async function GET() {
   }
 
   try {
-    // 1. Get prediction history (last 30 days)
-    const cutoff = new Date()
-    cutoff.setDate(cutoff.getDate() - 30)
-    const cutoffStr = cutoff.toISOString().split("T")[0]
-
-    const { data: history } = await supabase
-      .from("prediction_history")
-      .select("date, turno, total_aciertos, aciertos_2, aciertos_3, aciertos_4, numeros_2")
-      .eq("verified", true)
-      .gte("date", cutoffStr)
-      .order("date", { ascending: false })
-      .limit(500)
-
-    const rows = Array.isArray(history) ? history : []
+    // 1. Historial COMPLETO de predicciones verificadas — 2026-12-29: sin
+    //    ventana de 30 días ni tope de 500 (el usuario pide análisis sobre el
+    //    total). Paginado en páginas de 1000 (PostgREST `max_rows`=1000), tope
+    //    de 50 páginas (50.000 filas).
+    const rows: any[] = []
+    const pageSize = 1000
+    for (let page = 0; page < 50; page++) {
+      const { data: batch } = await supabase
+        .from("prediction_history")
+        .select("date, turno, total_aciertos, aciertos_2, aciertos_3, aciertos_4, numeros_2")
+        .eq("verified", true)
+        .order("date", { ascending: false })
+        .order("turno", { ascending: true }) // tiebreak estable entre páginas
+        .range(page * pageSize, page * pageSize + pageSize - 1)
+      if (!Array.isArray(batch)) break
+      rows.push(...batch)
+      if (batch.length < pageSize) break
+    }
 
     // 1b. Muestra para la validación observado vs azar (criterios de criterio.ts)
     const muestra: MuestraPrediccion[] = rows.map((row) => {
       const nums2 = toStrArray((row as Record<string, unknown>).numeros_2)
       const hits2 = Array.isArray(row.aciertos_2) ? row.aciertos_2.length : 0
       const cabeza = Array.isArray(row.aciertos_2)
-        ? row.aciertos_2.some((a) => Number(a?.puesto) === 1)
+        ? row.aciertos_2.some((a: unknown) => Number((a as { puesto?: number })?.puesto) === 1)
         : false
       return { k: nums2.length, hits2, cabeza }
     })
@@ -170,14 +174,21 @@ export async function GET() {
     // 4. Rendimiento por factor (V6) desde factor_weight_history
     //    Cada fila es la evaluación de un sorteo: factor_accuracies guarda
     //    ratios 0.1–2.0 por factor (1.0 = neutral). Se promedian a % (50 = neutral).
-    const { data: weightHistory } = await supabase
-      .from("factor_weight_history")
-      .select("turno, evaluation_date, factor_accuracies")
-      .order("evaluation_date", { ascending: false })
-      .order("created_at", { ascending: false })
-      .limit(60)
-
-    const weights = Array.isArray(weightHistory) ? weightHistory : []
+    //    Se pagina el historial COMPLETO para no perder factores; las ventanas
+    //    reciente (10) / anterior (10) se mantienen: son la comparación de
+    //    tendencia, no un recorte del historial.
+    const weights: any[] = []
+    for (let page = 0; page < 50; page++) {
+      const { data: batch } = await supabase
+        .from("factor_weight_history")
+        .select("turno, evaluation_date, factor_accuracies")
+        .order("evaluation_date", { ascending: false })
+        .order("created_at", { ascending: false }) // tiebreak estable entre páginas
+        .range(page * pageSize, page * pageSize + pageSize - 1)
+      if (!Array.isArray(batch)) break
+      weights.push(...batch)
+      if (batch.length < pageSize) break
+    }
 
     // Pesos vigentes del motor V6 (engine_config, promedio entre turnos)
     const { data: cfgRows } = await supabase

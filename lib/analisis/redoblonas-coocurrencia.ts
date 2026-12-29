@@ -7,13 +7,13 @@
  *   - frecuencia conjunta (sorteo con ambos presentes)
  *   - probabilidad conjunta  P(A ∧ B) = freqAB / totalSorteos
  *   - probabilidad condicional P(A | B) = freqAB / freqB
- *   - "sobre-azar": ratio probConjunta / 0.0384 (hipergeométrica exacta del azar)
+ *   - "sobre-azar": ratio probConjunta / AZAR_CONJUNTA (azar real = 1.0)
  *
  * Qué NO hace (honesto, por diseño):
  *   - No hay evidencia OOS de que los pares "calientes" salgan más en el futuro.
  *     Cada sorteo es independiente y justo (χ² p>0.38 en esta base, corregido
  *     Bonferroni). Esto es descripción histórica, no un método ganador.
- *   - Los valores de azar: P(A ∧ B) ≈ 3.84%, P(A | B) ≈ 19.2%.
+ *   - Los valores de azar: P(A ∧ B) ≈ 3.20%, P(A | B) ≈ 17.5%.
  *
  * Determinista: mismos sorteos → mismos resultados. Sin red, testeable.
  */
@@ -30,7 +30,7 @@ export interface ParCoOcurrencia {
   probA_dado_B: number
   /** P(B | A) = frecuencia / freqA. */
   probB_dado_A: number
-  /** probConjunta / 0.03838 (azar = 1.0). */
+  /** probConjunta / AZAR_CONJUNTA (azar = 1.0). */
   sobreAzar: number
 }
 
@@ -39,9 +39,9 @@ export interface InformeCoOcurrencia {
   /** Sorteos usados como muestra. */
   totalSorteos: number
   paresDistintos: number
-  /** Hipergeométrica exacta de azar: C(98,20)/C(100,20)... = (20·19)/(100·99). */
+  /** Azar real del criterio mod-100 (ver AZAR_CONJUNTA). */
   azarConjunta: number
-  /** Ventaja condicional aleatoria ≈ 19/99 ≈ 0.1919. */
+  /** Ventaja condicional aleatoria ≈ 17.5% (ver AZAR_CONDICIONAL). */
   azarCondicional: number
   /** Top pares ordenados por frecuencia conjunta. */
   pares: ParCoOcurrencia[]
@@ -52,10 +52,32 @@ export interface InformeCoOcurrencia {
   nota: string
 }
 
-/** Azar: P(par específico presente) = (20·19)/(100·99) ≈ 0.03838. */
-export const AZAR_CONJUNTA = (20 * 19) / (100 * 99)
-/** Azar: P(A | B presente) = 19/99 ≈ 0.1919. */
-export const AZAR_CONDICIONAL = 19 / 99
+/**
+ * Azar EXACTO de "ambos presentes" para un par aleatorio distinto de 00-99.
+ *
+ * 2026-12-29 — corrección del valor 3.84% = (20·19)/(100·99), que asume un
+ * extracto de 20 números DISTINTOS de 00-99 (hipergeométrica). No es lo que
+ * ocurre en la base real:
+ *
+ *   - `draws.numbers` guarda códigos de 4 dígitos (p. ej. 8416, 5126) y el
+ *     criterio del sistema es mod-100 → las colisiones son frecuentes
+ *     (5126 y 5026 → 26 en el mismo extracto; verificado en producción).
+ *   - Sobre los 1.401 extractos oficiales reales: k distintos mod-100 media
+ *     = 18.26 (hist 14..20, sólo 195/1401 llegan a 20).
+ *
+ * Valor exacto empírico: P = media_sorteos[C(k,2)] / C(100,2) = 0.031986
+ * (3.1986%, n=1401 — medido 2026-12-29). Coincide además con el placebo-100
+ * del backtest de pares (3.18%) y con la fórmula con-reemplazo
+ * 1−2·0.99^20+0.98^20 = 3.179%. La constante se recalibra sólo si cambia el
+ * formato de `draws`.
+ */
+export const AZAR_CONJUNTA = 0.031986
+/**
+ * Azar condicional P(A presente | B presente) con A,B un par aleatorio
+ * distinto = AZAR_CONJUNTA / P(B presente) = 0.031986 / (18.26/100)
+ * ≈ 0.1751 (medido 2026-12-29 sobre los mismos 1.401 extractos).
+ */
+export const AZAR_CONDICIONAL = 0.1751
 
 /** Extrae las 2 cifras únicas de un extracto (mod 100, ordenadas). */
 export function numerosUnicosDosCifras(nums: number[]): number[] {
@@ -153,7 +175,7 @@ export function calcularCoOcurrencias(
     hasta,
     nota:
       "Estadística histórica de pares en un mismo extracto. Describe el pasado; no garantiza el futuro: " +
-      "cada sorteo es independiente. Azar de referencia P(A ∧ B) ≈ 3.84%. " +
+      "cada sorteo es independiente. Azar de referencia P(A ∧ B) ≈ 3.20% (exacto sobre la base real). " +
       "Ningún par supera al azar de forma demostrable en OOS.",
   }
 }

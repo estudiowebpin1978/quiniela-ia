@@ -15,7 +15,12 @@ import logger from "@/lib/logger"
 import { seleccionarObjetivo, type PrediccionFila } from "@/lib/poceada"
 
 export const dynamic = "force-dynamic"
-export const maxDuration = 30
+// Autosync local: el ciclo real de `main.py actualizar` (scrape + eval + stats
+// + predict) tarda ~29s medidos — con timeout de 25s el proceso se mataba
+// siempre y quedaba sólo el warning silencioso ("usando datos en BD"). Se
+// sube a 150s y el `maxDuration` del handler lo acompaña (en Workers el
+// bloque de todos modos no corre: no hay child_process).
+export const maxDuration = 150
 
 /**
  * Si el runtime no expone `child_process`/`fs` (Cloudflare Workers), el
@@ -93,7 +98,7 @@ export async function GET() {
           ejecutar("python main.py actualizar", {
             cwd: pipelineDir,
             stdio: "ignore",
-            timeout: 25000,
+            timeout: 150000, // ≥ ciclo real (~29s) + margen; 25s lo mataba siempre
           })
           logger.info("poceada: datos actualizados automáticamente antes de servir respuesta")
         }

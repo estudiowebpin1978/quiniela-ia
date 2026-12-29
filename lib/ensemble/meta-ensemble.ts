@@ -9,6 +9,18 @@ interface EngineWeights {
 
 const FALLBACK_WEIGHTS: EngineWeights = { V6: 0.40, V7: 0.35, ML: 0.25 }
 
+/**
+ * Fecha de inicio de la era REAL de `draws` (2026-12-29 — auditoría).
+ *
+ * Las filas de `walkforward_results` con `test_date` anterior a esta fecha
+ * son basura sintética de laboratorio: el "sorteo real" de esos folds eran
+ * secuencias aritméticas (`[3,13,23,…,93]`) generadas en 2025-06..2026-01,
+ * con hits perfectos 10/10 y presencias futuras inventadas. Usarlas como
+ * fuente de pesos del blend inflaba los ratios OOS. Se filtran en TODA
+ * lectura de walkforward_results que alimente decisiones de producción.
+ */
+export const ERA_REAL_WALKFORWARD = "2026-01-23"
+
 // ─── Exponential Decay Constants ─────────────────────────────────────────────
 const DECAY_LAMBDA = 0.1
 
@@ -43,11 +55,14 @@ export async function loadEngineWeightsDecayed(turno: string): Promise<EngineWei
       .eq("turno", turno)
 
     // 2. Datos del walk-forward backtest real (replay histórico con datos previos como contexto)
-    // Esto es más objetivo que engine_performance porque es out-of-sample
+    // Esto es más objetivo que engine_performance porque es out-of-sample.
+    // FILTRO DE ERA (2026-12-29): sólo folds con `test_date` en la era real —
+    // los anteriores son basura sintética (ver ERA_REAL_WALKFORWARD).
     const { data: wfData, error: wfError } = await supabase
       .from("walkforward_results")
       .select("engine_name, is_hit, is_near_miss, test_date")
       .eq("turno", turno)
+      .gte("test_date", ERA_REAL_WALKFORWARD)
 
     if (error || !data || data.length === 0) return FALLBACK_WEIGHTS
 

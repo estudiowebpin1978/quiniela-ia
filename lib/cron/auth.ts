@@ -79,6 +79,30 @@ export async function validateCronAuth(req: NextRequest): Promise<CronAuthResult
     } catch {}
   }
 
+  // Diagnóstico de crons "muertos" (2026-12-29): un 401 se descartaba en
+  // silencio — si el scheduler manda un secreto desactualizado o CRON_SECRET
+  // falta en el entorno de la ruta, no quedaba NINGUNA señal. Se registra en
+  // cron_logs SÓLO cuando hubo un intento de autenticación (header o ?secret=),
+  // para no llenar la tabla con requests de bots sin credenciales.
+  if (authHeader || secret) {
+    const motivo = expected
+      ? "Token de cron inválido (no coincide con CRON_SECRET)"
+      : "CRON_SECRET no configurado en el entorno de la ruta"
+    import("@/lib/supabase-client")
+      .then(({ getSupabaseAdmin }) => {
+        const admin = getSupabaseAdmin()
+        if (!admin) return null
+        return admin.from("cron_logs").insert({
+          cron_name: req.nextUrl.pathname,
+          status: "unauthorized",
+          duration_ms: 0,
+          error_message: motivo,
+          metadata: { fuente: authHeader ? "header" : "query" },
+        })
+      })
+      .catch(() => {})
+  }
+
   return { authorized: false, reason: "Unauthorized", source: "unknown" }
 }
 
