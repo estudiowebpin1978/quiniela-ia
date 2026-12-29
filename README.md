@@ -87,7 +87,14 @@ Cloudflare Workers programa de forma nativa el scrapeo de seguridad cada 15 minu
 
 **Nota**: los jobs de scrape se ejecutan DESPUÉS del sorteo. Antes de responder, las rutas de predicción sincronizan el turno/modalidad solicitado y recuperan huecos recientes antes de consultar la caché. Esto aplica también al modo invitado. El cron de Quiniela reintenta automáticamente resultados faltantes de los últimos 4 días. Las predicciones son **on-demand** (`GET /api/predictions`); el antiguo cron Auto-Predict fue removido.
 
-**Agendado externo**: los demás trabajos de la tabla siguen requiriendo cron-job.org. `/api/cron-run` (orchestrator scrape + precompute) y `/api/cron-premium-expiry` deben programarse allí si se necesitan; el Worker ya programa `/api/cron-scrape` y `/api/cron-verify-predictions`.
+**Agendado externo**: el Worker dispara por sí solo `/api/cron-verify-predictions`,
+`/api/cron-scrape`, `/api/cron-precompute` y `/api/cron-aux`. Vercel Cron
+(`vercel.json`) cubre `/api/cron-precompute` y `/api/cron-premium-expiry`. El
+resto de la tabla es **on-demand** o queda para un agendador externo
+(cron-job.org): si lo usás, apuntá al mismo origen que `APP_URL` y al mismo
+`CRON_SECRET`. Este agendador externo estuvo caído del 16/12 al 29/12/2026 —
+verificá en su dashboard que la URL y el secreto sigan vigentes antes de
+depender de él.
 
 ---
 
@@ -106,43 +113,57 @@ El workflow `.github/workflows/cron.yml` es manual (`workflow_dispatch`); usa lo
 
 ## Despliegue en Cloudflare Workers
 
-El proyecto está adaptado con vinext para desplegarse como Cloudflare Worker:
+El deploy de producción es **OpenNext + Wrangler** (adapter oficial
+`@opennextjs/cloudflare`), NO vinext:
+
+- El handler real es `worker.ts`: reutiliza el `fetch` generado por
+  `opennextjs-cloudflare build` y añade el manejador `scheduled` que invoca las
+  rutas cron internamente.
+- `cloudflare-worker.ts` y los scripts `*:vinext` son el camino legacy
+  (`vinext-cloudflare deploy`); quedan solo por compatibilidad y **no** son lo
+  que corre en producción.
+- El deploy se dispara con **Workers Builds** en cada push a `main`. Para un
+  deploy manual desde la máquina:
 
 ```bash
 npm ci
-npm run build:vinext
-npm run start:vinext
-```
-
-Para desplegarlo en Cloudflare:
-
-```bash
-npx wrangler login
-npm run deploy:vinext
+npm run deploy        # opennextjs-cloudflare build && opennextjs-cloudflare deploy
+# ó para solo compilar/probar localmente:
+npm run preview
 ```
 
 Agrega las variables de entorno en **Workers & Pages → quiniela-ia → Settings →
-Variables and Secrets**. Configura `APP_URL` como variable con el origen público
-del Worker y guarda los secretos como secretos, no como texto plano:
+Variables and Secrets**. Las `NEXT_PUBLIC_*` y `APP_URL` se declaran en
+`wrangler.jsonc` → `vars` (wrangler las sobreescribe en cada deploy si no están
+ahí); los secretos van como **Secrets**, nunca como texto plano:
 
 ```bash
+npx wrangler login
 npx wrangler secret put CRON_SECRET
 npx wrangler secret put SUPABASE_SERVICE_ROLE_KEY
 ```
 
-Configura también `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+`wrangler` carga `.env.local` automáticamente al ejecutarse: si esa copia tiene
+un `CLOUDFLARE_API_TOKEN` viejo, usá `npx wrangler --env-file .dev.vars <comando>`
+para evitar que pise tu sesión OAuth.
 
-En **Settings → Triggers → Cron Triggers**, agrega exactamente estas dos
-frecuencias:
+En **Settings → Triggers → Cron Triggers**, deben figurar las cuatro
+frecuencias de `wrangler.jsonc` → `triggers.crons`:
 
-- `*/5 * * * *`: verifica predicciones y ejecuta tareas auxiliares.
-- `*/15 * * * *`: scrapea resultados y recalcula cachés.
+- `*/5 * * * *`: `/api/cron-verify-predictions`
+- `*/15 * * * *`: `/api/cron-scrape`
+- `7 * * * *`: `/api/cron-precompute`
+- `20 4 * * *`: `/api/cron-aux`
 
-El handler de `cloudflare-worker.ts` usa `APP_URL` para invocar las rutas del
-Worker y falla explícitamente si falta. Evita duplicar estos triggers en
-Supabase `pg_cron` u otro proveedor. Supabase sigue alojando la base de datos;
-no hay que migrar sus tablas a Cloudflare. El liveness del Worker está en
-`/api/live`.
+Sin `CRON_SECRET` en el Worker, `scheduled()` falla en su guard antes de
+invocar cualquier ruta y todo llamador externo recibe 401 — es la causa típica
+de "los crons no corren". Cada 401 con credenciales se registra en `cron_logs`
+(status `error`, mensaje `401 Unauthorized — …`) para poder diagnosticarlo sin
+acceso a los logs de Cloudflare.
+
+Evita duplicar estos triggers en Supabase `pg_cron` u otro proveedor. Supabase
+sigue alojando la base de datos; no hay que migrar sus tablas a Cloudflare. El
+liveness del Worker está en `/api/live`.
 
 ---
 
@@ -162,7 +183,10 @@ no hay que migrar sus tablas a Cloudflare. El liveness del Worker está en
 - `npm run dev` — iniciar en modo desarrollo.
 - `npm run build` — compilar para producción.
 - `npm run start` — arrancar servidor de producción.
-- `npm run build:vinext` — compilar para Cloudflare Workers.
-- `npm run start:vinext` — previsualizar el Worker localmente.
-- `npm run deploy:vinext` — desplegar en Cloudflare Workers.
+- `npm run preview` — build de OpenNext + preview del Worker en local.
+- `npm run deploy` — build de OpenNext + deploy a Cloudflare Workers.
+- `npm run typecheck` — comprobación de tipos.
 - `npm run lint` — ejecutar ESLint.
+- `npm test` — correr la suite (vitest).
+- `npm run build:vinext` / `start:vinext` / `deploy:vinext` — camino **legacy**
+  (vinext); no es lo que corre en producción.
